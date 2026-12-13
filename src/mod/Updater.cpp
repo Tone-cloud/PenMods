@@ -178,7 +178,14 @@ bool Updater::_parseManifest(const QByteArray& data) {
                 throw std::runtime_error("Invalid update metadata");
         }
         const auto target = updates::selectTarget(releases, mSelfVersion.toString(), UPDATE_BUILD);
-        if (target.isEmpty()) throw std::runtime_error("Missing target release");
+        if (target.isEmpty()) {
+            // 本分支的版本号（例如 2.7.8）不会出现在官方 OTA 清单里。这里不能报错：
+            // 一是用户点「检查更新」不该看到失败，二是更不能让官方包覆盖本分支的修改。
+            // 按「已是最新」处理，只留一条日志。
+            warn("自身版本 {} 不在官方 OTA 清单中，按已是最新处理", mSelfVersion.toString().toStdString());
+            _setOtaStatus(LATEST_VERSION);
+            return true;
+        }
         mLatestObject = json::parse(QJsonDocument(target).toJson(QJsonDocument::Compact).toStdString());
         _setLatestVersion(updates::versionString(target.value("version")));
         if (updates::newer(target, mSelfVersion.toString(), UPDATE_BUILD)) {

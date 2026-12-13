@@ -425,6 +425,9 @@ private:
     void attachResponseMetadata(MessageData& message) const;
     void persistPartialResponse();
 
+    // 发给 API 的系统提示：默认提示 + （联网生效时）联网优先指令。
+    QString systemPromptForRequest() const;
+
     QString m_apiKey;
     QString m_apiEndpoint;
     QString m_model;

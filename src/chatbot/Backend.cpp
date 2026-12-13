@@ -459,7 +459,7 @@ QJsonArray ChatBot::buildApiMessages(
     // system prompt
     QJsonObject sysMsg;
     sysMsg["role"]    = "system";
-    sysMsg["content"] = m_defaultPrompt;
+    sysMsg["content"] = systemPromptForRequest();
     messages.append(sysMsg);
 
     // history
@@ -495,7 +495,7 @@ QJsonArray ChatBot::buildApiMessagesFromHistory() {
     QJsonArray  apiMessages;
     QJsonObject sysMsg;
     sysMsg["role"]    = "system";
-    sysMsg["content"] = m_defaultPrompt;
+    sysMsg["content"] = systemPromptForRequest();
     apiMessages.append(sysMsg);
     for (const auto& msg : currentMessages()) {
         if (msg.role == "assistant" && msg.content.isEmpty() && msg.toolCallsJson.isEmpty() && msg.parts.isEmpty())
@@ -4269,7 +4269,7 @@ void ChatBot::applyEditedMessage(
     QJsonArray  apiMessages;
     QJsonObject sysMsg;
     sysMsg["role"]    = "system";
-    sysMsg["content"] = m_defaultPrompt;
+    sysMsg["content"] = systemPromptForRequest();
     apiMessages.append(sysMsg);
     for (const auto& msg : msgs) apiMessages.append(messageToJson(msg));
     makeApiRequest(apiMessages);
@@ -4335,7 +4335,7 @@ void ChatBot::regenerateMessage(int index) {
     QJsonArray  apiMessages;
     QJsonObject sysMsg;
     sysMsg["role"]    = "system";
-    sysMsg["content"] = m_defaultPrompt;
+    sysMsg["content"] = systemPromptForRequest();
     apiMessages.append(sysMsg);
     for (const auto& msg : msgs) apiMessages.append(messageToJson(msg));
     makeApiRequest(apiMessages);
@@ -4578,6 +4578,22 @@ void ChatBot::setTemperature(qreal temp) {
 }
 
 QString ChatBot::getDefaultPrompt() const { return m_defaultPrompt; }
+
+QString ChatBot::systemPromptForRequest() const {
+    // 真机实测（DeepSeek /v1/responses，同一句话「广州现在天气怎么样？」）：
+    //   只声明 deepseek_web_search/read_url            → 36–45 次 web_search_call
+    //   再声明一个 shell_exec 函数工具                  → 0 次检索，7–14 次 shell(curl)
+    //   同时声明 + 下面这段指令                         → 27–45 次检索
+    // 也就是说服务端联网与 shell 函数工具并存时，模型会一律选择 shell 去抓网页；
+    // 联网能力本身是好的，缺的只是“优先用它”的约束。
+    if (!getDeepseekWebToolsActive()) return m_defaultPrompt;
+    static const QString kGuidance = QStringLiteral(
+        "\n\n需要联网信息（天气、新闻、实时数据、网页内容）时，直接使用内置的联网搜索能力，"
+        "不要用 shell 或 curl 去抓取网页；shell 只用于本机文件、系统状态和诊断。"
+    );
+    if (m_defaultPrompt.contains(QStringLiteral("不要用 shell 或 curl 去抓取网页"))) return m_defaultPrompt;
+    return m_defaultPrompt + kGuidance;
+}
 
 void ChatBot::setDefaultPrompt(const QString& prompt) {
     if (m_defaultPrompt == prompt) return;

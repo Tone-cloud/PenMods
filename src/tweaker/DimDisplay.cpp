@@ -95,4 +95,19 @@ void DimDisplay::tick() {
     }
 }
 
+void DimDisplay::onVendorWrite() { tick(); }
+
 } // namespace mod
+
+// 供应商在启动、亮屏、UI 刷新时会重新写一遍背光（实测最低档写下 15 后 6 秒内还会被
+// 另一条路径覆盖成自己的设置值）。只靠定时器会在 15 与 5 之间闪；所以直接挂住两个
+// setter，让「压到 5」永远排在供应商写入之后。tick() 是幂等的（5 不再改）。
+PEN_HOOK(void, _ZN15YSettingManager16setLcdBrightnessEi, uint64 self, int value) {
+    origin(self, value);
+    mod::DimDisplay::getInstance().onVendorWrite();
+}
+
+PEN_HOOK(void, _ZN21YDeviceManagerPrivate16setLcdBrightnessEi, uint64 self, int value) {
+    origin(self, value);
+    mod::DimDisplay::getInstance().onVendorWrite();
+}

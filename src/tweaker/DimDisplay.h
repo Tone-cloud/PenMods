@@ -30,6 +30,9 @@ public:
 
     void setEnabled(bool value);
 
+    /// 供应商刚写完背光后调用：立刻按同一套规则再核对一次，避免出现 15 闪一下再变 5。
+    void onVendorWrite();
+
 signals:
 
     void stateChanged();

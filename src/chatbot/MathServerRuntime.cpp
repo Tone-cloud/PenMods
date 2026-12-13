@@ -16,6 +16,43 @@ namespace mod::chatbot {
 namespace {
 QString canonical(const QString& path) { return QFileInfo(path).canonicalFilePath(); }
 
+// 公式渲染里最贵的既不是 MathJax 转换，也不是 resvg 的绘制，而是**每张图都要新建一个
+// fontdb 并扫描 /usr/lib/fonts 下的 150+ 个字体**：设备实测同一张公式，系统字体模式
+// ~980 ms，只给一个字体文件 ~32 ms（相差 30 倍）。公式一多，三个渲染 worker 把 4 个核
+// 占满，界面就整个卡死。
+//
+// 所以默认把系统里 `fc-match serif` 真正命中的那个字体（YDP02X 上是
+// NotoSansSC-Regular.otf）作为唯一字体交给服务端，走它的既有 `MATHJAX_FONT` 单字体重
+// 模式（loadSystemFonts:false + 只加载这一个文件），渲染结果与现在一致，因为现在
+// "serif" 解析出来的也正是这个字体。
+//
+// 不覆盖的情况（都交给服务端自己处理）：
+//   - 已经在环境里指定了 MATHJAX_FONT（用户显式选择）；
+//   - /userdata/PenMods 或 /userdisk/PenMods 放了 wqy-microhei.ttc（服务端自己会发现）；
+//   - PENMODS_NO_MATH_FONT_PIN=1（出问题时用来退回系统字体模式）。
+QString defaultMathFont() {
+    if (!qEnvironmentVariableIsEmpty("MATHJAX_FONT")) return {};
+    if (qEnvironmentVariableIsSet("PENMODS_NO_MATH_FONT_PIN")) return {};
+
+    for (const QString& dir : {QStringLiteral("/userdata/PenMods"), QStringLiteral("/userdisk/PenMods")}) {
+        if (QFileInfo::exists(dir + QStringLiteral("/wqy-microhei.ttc"))) return {};
+    }
+
+    // 顺序即优先级：先用与 fc-match serif 一致的 Regular，其次同族的其它字重，
+    // 最后是另一套自带 CJK 的 HYQiHei。都在 /usr/lib/fonts（/usr/share/fonts 是它的软链）。
+    const QStringList candidates{
+        QStringLiteral("/usr/lib/fonts/NotoSansSC-Regular.otf"),
+        QStringLiteral("/usr/share/fonts/NotoSansSC-Regular.otf"),
+        QStringLiteral("/usr/lib/fonts/NotoSansSC-Medium.otf"),
+        QStringLiteral("/usr/lib/fonts/HYQiHei-55S.ttf"),
+        QStringLiteral("/usr/lib/fonts/HYQiHei-70S.otf"),
+    };
+    for (const QString& path : candidates) {
+        if (QFileInfo(path).isFile()) return path;
+    }
+    return {};
+}
+
 class OwnedMathProcess final : public QProcess {
 public:
     explicit OwnedMathProcess(QObject* parent) : QProcess(parent) {
@@ -253,6 +290,15 @@ void MathServerRuntime::drive() {
     mStopping     = false;
     process->setProcessChannelMode(QProcess::ForwardedChannels);
     process->setWorkingDirectory(QFileInfo(selected).absolutePath());
+    // 默认只给服务端一个字体文件，理由见 defaultMathFont()：系统字体模式每张图都要
+    // 重扫 150+ 个字体（设备实测 ~980 ms/张），钉住单字体后降到 ~32 ms。
+    const QString mathFont = defaultMathFont();
+    if (!mathFont.isEmpty()) {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("MATHJAX_FONT"), mathFont);
+        process->setProcessEnvironment(environment);
+        spdlog::info("[MathServer] 公式服务使用单字体模式：{}", mathFont.toStdString());
+    }
     connect(process, &QProcess::started, this, [this, process] {
         if (mProcess == process && !mStopping) state("公式服务进程已启动，等待健康检查");
     });

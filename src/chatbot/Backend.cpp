@@ -4588,10 +4588,11 @@ QString ChatBot::systemPromptForRequest() const {
     // 联网能力本身是好的，缺的只是“优先用它”的约束。
     if (!getDeepseekWebToolsActive()) return m_defaultPrompt;
     static const QString kGuidance = QStringLiteral(
-        "\n\n需要联网信息（天气、新闻、实时数据、网页内容）时，直接使用内置的联网搜索能力，"
-        "不要用 shell 或 curl 去抓取网页；shell 只用于本机文件、系统状态和诊断。"
+        "\n\n需要联网信息（天气、新闻、实时数据、网页内容）时，优先使用内置的联网搜索能力；"
+        "只有在内置搜索不可用、报错或没有返回有用结果时，才用 shell 的 curl 抓取网页兜底。"
+        "shell 的其余用途限于本机文件、系统状态和诊断。"
     );
-    if (m_defaultPrompt.contains(QStringLiteral("不要用 shell 或 curl 去抓取网页"))) return m_defaultPrompt;
+    if (m_defaultPrompt.contains(QStringLiteral("优先使用内置的联网搜索能力"))) return m_defaultPrompt;
     return m_defaultPrompt + kGuidance;
 }
 

@@ -20,6 +20,7 @@
 #include "helper/BluetoothBattery.h"
 #include "helper/BluetoothStorage.h"
 #include "helper/CaCertificates.h"
+#include "helper/CrashHandler.h"
 #include "tweaker/ReadingLoop.h"
 
 #include "Version.h"
@@ -351,6 +352,9 @@ __attribute__((constructor)) static void BeforeMain() {
 #endif
     spdlog::set_pattern("[%H:%M:%S.%e] [%n] [%l] %v");
     spdlog::set_default_logger(global);
+
+    // 进程级崩溃现场记录。放在最前面：越早安装，覆盖到的启动阶段越多。
+    helper::installCrashHandler();
 
     // 设备树 vpu_combo 被禁用（出厂固件）时，厂商 MPP 会在 mpp_init() 里段错误，
     // 内嵌播放器必须先被禁止尝试硬解，否则崩溃会带走整个宿主进程。

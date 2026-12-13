@@ -72,8 +72,9 @@ void writeHex(int fd, unsigned long long value) {
 }
 
 void writeTwoDigits(int fd, int value) {
-    writeRaw(fd, "0123456789" + (value / 10), 1);
-    writeRaw(fd, "0123456789" + (value % 10), 1);
+    static constexpr char digits[] = "0123456789";
+    writeRaw(fd, &digits[value / 10], 1);
+    writeRaw(fd, &digits[value % 10], 1);
 }
 
 void writeMaps(int fd) {

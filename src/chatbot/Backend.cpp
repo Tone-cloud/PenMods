@@ -6248,7 +6248,10 @@ void ChatBot::injectToolDefinitions(QJsonObject& requestBody) {
     // Anthropic Messages 兼容端点的服务端工具必须显式带 name（官方指南）
     const bool anthropic = m_apiEndpoint.contains(QStringLiteral("/messages"), Qt::CaseInsensitive);
 
-    if (deepseekAdapter && m_capNativeWebTools && m_nativeSearchEnabled) {
+    // DeepSeek 适配下只认「模型原生联网工具」这一个开关：getNativeSearchActive() 也是这么判的。
+    // 这里曾经还要求 ai.search.native_enabled，一旦那个历史键为 false，联网就被静默关掉，
+    // 而 UI 上「模型原生联网工具」明明是开着的（真机上报「AI 说自己没有搜索工具」）。
+    if (deepseekAdapter && m_capNativeWebTools) {
         QJsonObject tool{
             {"type", QStringLiteral("deepseek_web_search")}
         };
@@ -6364,6 +6367,15 @@ void ChatBot::injectToolDefinitions(QJsonObject& requestBody) {
     if (!tools.isEmpty()) {
         requestBody["tools"]       = tools;
         requestBody["tool_choice"] = "auto";
+        // 出问题时要能一眼看出这次到底带没带联网工具，不必再猜。
+        QStringList names;
+        for (const auto& value : tools) {
+            const auto object = value.toObject();
+            QString    type   = object.value("type").toString();
+            if (type == "function") type += ":" + object.value("function").toObject().value("name").toString();
+            names << type;
+        }
+        info("注入工具: {}", names.join(", ").toStdString());
     }
 }
 

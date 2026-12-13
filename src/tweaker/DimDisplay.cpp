@@ -10,6 +10,8 @@
 #include "mod/Config.h"
 
 #include <QFile>
+#include <QQmlContext>
+#include <QQuickView>
 
 namespace mod {
 
@@ -22,18 +24,65 @@ constexpr int VENDOR_FLOOR = 15;
 // 再压一档：5/255 在本机实测显示正常，比 15 暗约 3 倍，夜间可用。
 constexpr int DIMMED_FLOOR = 5;
 
+int clampBrightness(int value) { return value < 1 ? 1 : (value > 255 ? 255 : value); }
+
 } // namespace
 
 DimDisplay::DimDisplay() : Logger("DimDisplay") {
     const auto cfg = Config::getInstance().read("display");
-    if (cfg.is_object()) mEnabled = cfg.value("dimAtMinimum", true);
+    if (cfg.is_object()) {
+        mEnabled    = cfg.value("dimAtMinimum", true);
+        mBrightness = cfg.value("brightness", 0);
+    }
+    if (mBrightness < 0 || mBrightness > 255) mBrightness = 0;
+
+    connect(&Event::getInstance(), &Event::beforeUiInitialization, [this](QQuickView&, QQmlContext* context) {
+        context->setContextProperty("brightnessControl", this);
+    });
 
     connect(&Event::getInstance(), &Event::uiCompleted, this, [this] {
-        info("最低亮度下探：{}（供应商最低档 {} -> {}/255）", mEnabled ? "开启" : "关闭", VENDOR_FLOOR, DIMMED_FLOOR);
+        info(
+            "背光：自定义值={}，最低档下探={}（{} -> {}/255）",
+            mBrightness,
+            mEnabled ? "开启" : "关闭",
+            VENDOR_FLOOR,
+            DIMMED_FLOOR
+        );
+        if (mBrightness > 0) {
+            writeBrightness(mBrightness);
+            emit brightnessChanged();
+        }
     });
 }
 
+int  DimDisplay::brightness() const { return mBrightness; }
 bool DimDisplay::enabled() const { return mEnabled; }
+
+int DimDisplay::current() const {
+    int value = -1;
+    if (!readBrightness(value)) return -1;
+    return value;
+}
+
+void DimDisplay::setBrightness(int value) {
+    if (value < 0) value = 0;
+    if (value > 255) value = 255;
+    if (mBrightness == value) return;
+
+    mBrightness = value;
+    auto cfg    = Config::getInstance().read("display");
+    if (cfg.is_null() || !cfg.is_object()) cfg = json::object();
+    cfg["brightness"] = mBrightness;
+    Config::getInstance().write("display", std::move(cfg), true);
+
+    if (mBrightness > 0) {
+        writeBrightness(mBrightness);
+        info("自定义亮度：{}/255", mBrightness);
+    } else {
+        info("自定义亮度已关闭，跟随系统");
+    }
+    emit brightnessChanged();
+}
 
 void DimDisplay::setEnabled(bool value) {
     if (mEnabled == value) return;
@@ -63,20 +112,30 @@ void DimDisplay::writeBrightness(int value) {
         debug("写入背光失败：{}", NODE);
         return;
     }
-    file.write(QByteArray::number(value));
+    file.write(QByteArray::number(clampBrightness(value)));
 }
 
 void DimDisplay::tick() {
-    if (!mEnabled) return;
-
     int current = 0;
     if (!readBrightness(current)) return;
 
-    // 只在「供应商最低档」这一小段动作：> 15 是用户自己调高的档位，<= 5 说明已经压过了。
+    // 自定义亮度优先：供应商每次写完都压回我们的值（重启/亮屏/它自己回写都不丢）。
+    if (mBrightness > 0) {
+        if (current != mBrightness) {
+            writeBrightness(mBrightness);
+            int after = 0;
+            if (readBrightness(after) && after == mBrightness) {
+                debug("供应商写入 {}，已恢复自定义亮度 {}/255", current, mBrightness);
+            }
+        }
+        return;
+    }
+
+    if (!mEnabled) return;
+    // 跟随系统时只处理「供应商最低档」这一小段。
     if (current <= DIMMED_FLOOR || current > VENDOR_FLOOR) return;
 
     writeBrightness(DIMMED_FLOOR);
-
     int after = 0;
     if (readBrightness(after) && after < current) {
         info("背光 {} -> {}/255（供应商最低档再下探）", current, after);
@@ -99,7 +158,7 @@ void DimDisplay::onVendorWrite() {
 
 // 供应商在启动、亮屏、切换亮度时会重写背光，单靠 sysfs 轮询既会误伤第三方亮度插件
 // （它们直接写 6..15 的细调值），也会和供应商形成 15/5 的闪烁。所以改为挂住三个
-// setter：只在供应商把背光写成最低档时，紧接着压到 5/255。tick() 幂等。
+// setter：自定义亮度生效时压回自定义值；否则只在供应商写到最低档时压到 5/255。
 PEN_HOOK(void, _ZN15YSettingManager16setLcdBrightnessEi, uint64 self, int value) {
     origin(self, value);
     mod::DimDisplay::getInstance().onVendorWrite();

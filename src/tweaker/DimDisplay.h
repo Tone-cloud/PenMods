@@ -11,31 +11,41 @@
 namespace mod {
 
 /**
- * @brief 最低亮度再压一档。
+ * @brief 背光控制。
  *
- * 供应商的亮度滑杆是 0..100，最低档落到 sysfs 的 15/255；实测这颗屏在 5/255 下仍能
- * 正常显示，夜间明显更暗。所以在「用户已经拉到供应商最低档」时把背光再压到 5/255，
- * 其它档位一律不动。
+ * 两件事：
+ * 1) **自定义亮度 1..255**（`display.brightness`，0 = 跟随系统）：直接写
+ *    /sys/class/backlight/backlight/brightness，并在供应商每次重写背光之后（挂住三个
+ *    setter）重新压回该值，因此重启、亮屏、供应商自己回写都不会把它冲掉。
+ * 2) **最低档再下探**（`display.dimAtMinimum`，默认 true）：自定义亮度为 0 时，供应商
+ *    滑杆最低档是 15/255，实测 5/255 仍正常显示，所以在它写完之后压到 5。
  *
- * 只挂供应商的亮度 setter（YSettingManager / YDeviceManager / YDeviceManagerPrivate），
- * 在它写完之后立刻核对。**不轮询 sysfs**：直接写 sysfs 的工具（例如第三方亮度插件）
- * 把值设成 6..15 时不能被我们改掉。
- *
- * 开关：配置 display.dimAtMinimum（默认 true）。
+ * 不轮询 sysfs：直接写 sysfs 的工具（第三方亮度插件）设的 6..15 不会被我们改掉。
  */
 class DimDisplay : public QObject, public Singleton<DimDisplay>, private Logger {
     Q_OBJECT
 
+    Q_PROPERTY(int brightness READ brightness WRITE setBrightness NOTIFY brightnessChanged)
+
 public:
+    /// 自定义亮度，0 表示跟随系统。
+    [[nodiscard]] int brightness() const;
+
+    void setBrightness(int value);
+
+    /// 当前 sysfs 实际背光值（1..255），失败返回 -1。
+    Q_INVOKABLE [[nodiscard]] int current() const;
+
     [[nodiscard]] bool enabled() const;
 
     void setEnabled(bool value);
 
-    /// 供应商刚写完背光后调用：立刻按同一套规则再核对一次，避免出现 15 闪一下再变 5。
+    /// 供应商刚写完背光后调用：按当前策略重新核对一次。
     void onVendorWrite();
 
 signals:
 
+    void brightnessChanged();
     void stateChanged();
 
 private:
@@ -46,7 +56,8 @@ private:
     bool readBrightness(int& value) const;
     void writeBrightness(int value);
 
-    bool mEnabled = true;
+    int  mBrightness = 0;   // 0 = 跟随系统
+    bool mEnabled = true;   // 最低档再下探
     bool mLoggedFirstCall = false;
 };
 

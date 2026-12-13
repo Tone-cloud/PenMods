@@ -6371,8 +6371,13 @@ void ChatBot::injectToolDefinitions(QJsonObject& requestBody) {
         QStringList names;
         for (const auto& value : tools) {
             const auto object = value.toObject();
-            QString    type   = object.value("type").toString();
-            if (type == "function") type += ":" + object.value("function").toObject().value("name").toString();
+            QString type = object.value("type").toString();
+            if (type == "function") {
+                // Responses API 的函数工具是扁平结构（name 在顶层），Chat Completions 是嵌套的。
+                QString name = object.value("function").toObject().value("name").toString();
+                if (name.isEmpty()) name = object.value("name").toString();
+                type += ":" + name;
+            }
             names << type;
         }
         info("注入工具: {}", names.join(", ").toStdString());

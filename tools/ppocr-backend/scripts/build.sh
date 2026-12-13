@@ -59,7 +59,7 @@ echo "==> libyocr.so (shim)"
     "$here/src/yocr_shim.cpp" -o "$BUILD/libyocr.so" \
     $INCS "$NCNN/build-pen/src/libncnn.a" \
     -Wl,-soname,libyocr.so -Wl,--build-id=none \
-    -lpthread -lm
+    -lpthread -lm -ldl
 
 # Optional: the evaluation harness needs the vendor libraries to call the original engine.
 # Pull them off a device with:

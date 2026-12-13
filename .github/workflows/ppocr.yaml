@@ -1,0 +1,56 @@
+name: Build PP-OCR shim
+
+# 只为实验 OCR 后端（tools/ppocr-backend）交叉编译 libyocr.so，不影响主构建。
+# 工具链与 .github/workflows/build.yaml 相同：aarch64-linux-gnu-gcc 6.5.0 + glibc 2.27，
+# 该套件自带 omp.h / libgomp（shim 的 ncnn 必须开 OpenMP，zig 做不到）。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/ppocr-backend/**'
+      - '.github/workflows/ppocr.yaml'
+
+env:
+  GCC_BASE_URL: https://github.com/Redbeanw44602/aarch64-linux-gnu-gcc-6.5.0/releases/download/6.5.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: archlinux:latest
+
+    steps:
+      - name: 安装基础依赖
+        run: |
+          pacman -Syu --noconfirm
+          pacman -S --noconfirm base-devel git cmake ninja wget curl unzip python3
+
+      - name: 安装 aarch64-linux-gnu 工具链
+        run: |
+          wget -q "${{ env.GCC_BASE_URL }}/aarch64-linux-gnu-binutils-2.30-1-x86_64.pkg.tar.zst"
+          wget -q "${{ env.GCC_BASE_URL }}/aarch64-linux-gnu-glibc-2.27-1-any.pkg.tar.zst"
+          wget -q "${{ env.GCC_BASE_URL }}/aarch64-linux-gnu-gcc-6.5.0-1-x86_64.pkg.tar.zst"
+          pacman -U --noconfirm ./*.pkg.tar.zst
+          aarch64-linux-gnu-gcc --version | head -1
+          echo "omp.h: $(aarch64-linux-gnu-gcc -print-file-name=include)/omp.h"
+          test -f "$(aarch64-linux-gnu-gcc -print-file-name=include)/omp.h"
+
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 拉取 ncnn 与模型
+        run: sh tools/ppocr-backend/scripts/fetch-deps.sh
+
+      - name: 构建 libyocr.so
+        run: |
+          sh tools/ppocr-backend/scripts/build.sh
+          ls -l tools/ppocr-backend/build/libyocr.so
+
+      - name: 上传 libyocr.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: libyocr-${{ github.sha }}
+          path: tools/ppocr-backend/build/libyocr.so
+          retention-days: 14

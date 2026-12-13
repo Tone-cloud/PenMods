@@ -10,7 +10,6 @@
 #include "mod/Config.h"
 
 #include <QFile>
-#include <QTimer>
 
 namespace mod {
 
@@ -23,8 +22,6 @@ constexpr int VENDOR_FLOOR = 15;
 // 再压一档：5/255 在本机实测显示正常，比 15 暗约 3 倍，夜间可用。
 constexpr int DIMMED_FLOOR = 5;
 
-constexpr int POLL_MS = 2000;
-
 } // namespace
 
 DimDisplay::DimDisplay() : Logger("DimDisplay") {
@@ -32,15 +29,7 @@ DimDisplay::DimDisplay() : Logger("DimDisplay") {
     if (cfg.is_object()) mEnabled = cfg.value("dimAtMinimum", true);
 
     connect(&Event::getInstance(), &Event::uiCompleted, this, [this] {
-        // 启动时供应商刚按它自己的配置写过背光，先立刻核对一次。
-        tick();
-        if (!mTimer) {
-            mTimer = new QTimer(this);
-            mTimer->setInterval(POLL_MS);
-            connect(mTimer, &QTimer::timeout, this, &DimDisplay::tick);
-        }
-        mTimer->start();
-        info("最低亮度下探：{}（{} -> {}/255）", mEnabled ? "开启" : "关闭", VENDOR_FLOOR, DIMMED_FLOOR);
+        info("最低亮度下探：{}（供应商最低档 {} -> {}/255）", mEnabled ? "开启" : "关闭", VENDOR_FLOOR, DIMMED_FLOOR);
     });
 }
 
@@ -55,7 +44,6 @@ void DimDisplay::setEnabled(bool value) {
     cfg["dimAtMinimum"] = mEnabled;
     Config::getInstance().write("display", std::move(cfg), true);
 
-    tick();
     emit stateChanged();
 }
 
@@ -95,14 +83,29 @@ void DimDisplay::tick() {
     }
 }
 
-void DimDisplay::onVendorWrite() { tick(); }
+void DimDisplay::onVendorWrite() {
+    if (!mLoggedFirstCall) {
+        int now = 0;
+        if (readBrightness(now)) {
+            // 一次性的「钩子真的生效了」证据：日志里出现这行说明 setter 已被接管。
+            info("亮度钩子已生效（首次调用，当前背光 {}/255）", now);
+            mLoggedFirstCall = true;
+        }
+    }
+    tick();
+}
 
 } // namespace mod
 
-// 供应商在启动、亮屏、UI 刷新时会重新写一遍背光（实测最低档写下 15 后 6 秒内还会被
-// 另一条路径覆盖成自己的设置值）。只靠定时器会在 15 与 5 之间闪；所以直接挂住两个
-// setter，让「压到 5」永远排在供应商写入之后。tick() 是幂等的（5 不再改）。
+// 供应商在启动、亮屏、切换亮度时会重写背光，单靠 sysfs 轮询既会误伤第三方亮度插件
+// （它们直接写 6..15 的细调值），也会和供应商形成 15/5 的闪烁。所以改为挂住三个
+// setter：只在供应商把背光写成最低档时，紧接着压到 5/255。tick() 幂等。
 PEN_HOOK(void, _ZN15YSettingManager16setLcdBrightnessEi, uint64 self, int value) {
+    origin(self, value);
+    mod::DimDisplay::getInstance().onVendorWrite();
+}
+
+PEN_HOOK(void, _ZN14YDeviceManager16setLcdBrightnessEi, uint64 self, int value) {
     origin(self, value);
     mod::DimDisplay::getInstance().onVendorWrite();
 }

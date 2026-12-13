@@ -148,7 +148,7 @@ const char* kBin   = "/userdisk/ppocr_models/PP_OCRv5_mobile_rec.ncnn.bin";
 // 2 MB 的 CRNN 比 PP-OCRv5 mobile（8.2 MB）快约 4 倍。于是把**注定被更宽裁切取代**
 // 的中间帧（源宽 ≤300px，实测最终帧都 ≥308px）交给原厂引擎，最终帧与宽帧仍走 v5。
 // 这样速度上去了，精度关键路径一点没动；任何一步失败都静默回落到 PP-OCRv5。
-// 关闭开关：/userdisk/ppocr_hybrid=0。
+// 开关：/userdisk/ppocr_hybrid=1 开启（默认关闭，见下方 recognize 里的实测结论）。
 const char* kVendorDir = "/oem/YoudaoDictPen/output/aarch64_libs/";
 const char* kVendorLib = "/oem/YoudaoDictPen/output/aarch64_libs/libyocr.so";
 
@@ -304,10 +304,12 @@ std::string yocr_recognize(const cv::Mat& m) {
     }
 
     // 混合模式：同一行正在变宽、且源宽 ≤300px 的中间帧交给原厂引擎。
-    // 判定与 adaptive_h 独立；/userdisk/ppocr_hybrid=0 关闭。
+    // 实测（YDP02X，h=32）收益只有 1-2%：这类帧本来就只有 100-300 ms，原厂引擎自身
+    // 也有 150-300 ms 的固定开销（3 帧实测 182/150/315 ms），并不是按模型体积推测的
+    // 4 倍。因此默认关闭，仅作实验开关保留：/userdisk/ppocr_hybrid=1 开启。
     const bool intermediate = same_line && w <= 300 && g_prev.w >= 40
         && (float)w >= (float)g_prev.w * 1.2f;
-    if (intermediate && read_int_file("/userdisk/ppocr_hybrid", 1, 0, 1) == 1 && vendor_ready()) {
+    if (intermediate && read_int_file("/userdisk/ppocr_hybrid", 0, 0, 1) == 1 && vendor_ready()) {
         struct timespec v0, v1;
         clock_gettime(CLOCK_MONOTONIC, &v0);
         std::string text = g_vendorRec(m);

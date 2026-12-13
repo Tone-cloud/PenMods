@@ -161,3 +161,24 @@ adb shell 'cd /userdisk && LD_LIBRARY_PATH=/oem/YoudaoDictPen/output/libs \
 4. app 运行中不要用 `adb push` 覆盖 `/userdisk/Qtlib/libyocr.so`（见 `deploy.sh` 里的说明）。
 5. 交叉工具链的 glibc 必须是 2.27，且 shim 必须**动态**链接 libstdc++，与 app 共用同一份；静态链接会让
    `std::string` 跨两个不兼容的运行时。
+
+## 混流实验（已证否，默认关闭）
+
+把「同一行正在变宽、源宽 ≤300px」的中间帧交给原厂 `libyocr.so`（2 MB CRNN）识别，
+其余仍走 PP-OCRv5，理论上能省掉一部分注定被更宽裁切取代的算力。
+
+真机实测（YDP02X，`target_h=32`，同一页英文/中文混排）：
+
+| 帧 | 原厂引擎 | 同尺寸 PP-OCRv5 约 | 结论 |
+|---|---|---|---|
+| 135×54 | 181.6 ms | ~200 ms | 省约 18 ms |
+| 210×52 | 149.5 ms | ~300 ms | 省约 150 ms |
+| 171×52 | 315.2 ms | ~250 ms | **反而更慢** |
+
+三帧合计只省约 0.1 s（1–2%）。原因：这类小裁切在 h=32 下本来就只有 100–300 ms，
+原厂引擎自身也有 150–300 ms 固定开销，模型体积小不等于调用开销小。真正的耗时在
+1600px 级宽帧（0.8–3.4 s），而它们必须走 v5 才能保住精度。
+
+设备端开关：`/userdisk/ppocr_hybrid=1` 开启（默认关闭）。构建：
+`.github/workflows/ppocr.yaml` 用与主构建相同的 aarch64-gcc 6.5 + glibc 2.27 工具链
+（自带 `omp.h`/`libgomp`）交叉编译，产物为 `libyocr.so` artifact。

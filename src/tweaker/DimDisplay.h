@@ -8,6 +8,8 @@
 
 #include "common/service/Logger.h"
 
+class QTimer;
+
 namespace mod {
 
 /**

@@ -4580,19 +4580,21 @@ void ChatBot::setTemperature(qreal temp) {
 QString ChatBot::getDefaultPrompt() const { return m_defaultPrompt; }
 
 QString ChatBot::systemPromptForRequest() const {
-    // 真机实测（DeepSeek /v1/responses，同一句话「广州现在天气怎么样？」）：
+    // 真机 + 直连 API 实测（DeepSeek /v1/responses，同一句话「广州现在天气怎么样？」）：
     //   只声明 deepseek_web_search/read_url            → 36–45 次 web_search_call
     //   再声明一个 shell_exec 函数工具                  → 0 次检索，7–14 次 shell(curl)
-    //   同时声明 + 下面这段指令                         → 27–45 次检索
-    // 也就是说服务端联网与 shell 函数工具并存时，模型会一律选择 shell 去抓网页；
-    // 联网能力本身是好的，缺的只是“优先用它”的约束。
+    //   同时声明 + 下面这段「优先用内置搜索、失败再 curl 兜底」→ 9 次检索 + 7 次 curl，
+    //      且模型会直接回答「我只有 shell 工具，没有内置搜索」（真机 16:41 的会话）
+    //   同时声明 + 「必须用内置搜索、禁止用 curl 抓网页」→ 3 次复测均 36–45 次检索、0 次 curl
+    // 结论：只要把 curl 留成“兜底”，deepseek-flash 就会优先走 curl；必须明确禁止。
     if (!getDeepseekWebToolsActive()) return m_defaultPrompt;
     static const QString kGuidance = QStringLiteral(
-        "\n\n需要联网信息（天气、新闻、实时数据、网页内容）时，优先使用内置的联网搜索能力；"
-        "只有在内置搜索不可用、报错或没有返回有用结果时，才用 shell 的 curl 抓取网页兜底。"
-        "shell 的其余用途限于本机文件、系统状态和诊断。"
+        "\n\n需要联网信息（天气、新闻、实时数据、网页内容）时，必须使用内置的联网搜索能力；"
+        "禁止使用 shell 的 curl 或任何命令行工具抓取网页内容。"
+        "shell 只能用于本机文件、系统状态和诊断。"
+        "如果内置搜索不可用或没有返回结果，请直接告诉用户，不要改用 curl。"
     );
-    if (m_defaultPrompt.contains(QStringLiteral("优先使用内置的联网搜索能力"))) return m_defaultPrompt;
+    if (m_defaultPrompt.contains(QStringLiteral("必须使用内置的联网搜索能力"))) return m_defaultPrompt;
     return m_defaultPrompt + kGuidance;
 }
 

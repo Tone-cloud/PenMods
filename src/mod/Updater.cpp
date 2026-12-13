@@ -33,7 +33,7 @@
 #define UH_TEMP_PATH "/tmp/modupdate/"
 
 #if PL_BUILD_YDP02X
-#define UH_MAIN_URL "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@main/updates.json"
+#define UH_MAIN_URL "https://cdn.jsdelivr.net/gh/Tone-cloud/PenMods@main/updates.json"
 #else
 #define UH_MAIN_URL ""
 #endif

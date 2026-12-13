@@ -157,17 +157,18 @@ void DimDisplay::onVendorWrite() {
 } // namespace mod
 
 // 供应商在启动、亮屏、切换亮度时会重写背光，单靠 sysfs 轮询既会误伤第三方亮度插件
-// （它们直接写 6..15 的细调值），也会和供应商形成 15/5 的闪烁。所以改为挂住三个
-// setter：自定义亮度生效时压回自定义值；否则只在供应商写到最低档时压到 5/255。
+// （它们直接写 6..15 的细调值），也会和供应商形成 15/5 的闪烁。所以挂住它的 setter：
+// 自定义亮度生效时压回自定义值；否则只在供应商写到最低档时压到 5/255。
+//
+// ⚠️ 不要挂 _ZN14YDeviceManager16setLcdBrightnessEi（0x4dd590）：那是个很短的 thunk，
+// 下一个函数就在 +8（0x4dd598）。Dobby 在 arm64 上要覆写 16 字节前导，会把相邻函数
+// 入口一起改掉 —— 实测启动即 SIGSEGV（crash.log: pc=0x4dd598, addr=0x411118），
+// 更新中心的健康检查随即回滚。只挂 YSettingManager 与 YDeviceManagerPrivate 即可。
 PEN_HOOK(void, _ZN15YSettingManager16setLcdBrightnessEi, uint64 self, int value) {
     origin(self, value);
     mod::DimDisplay::getInstance().onVendorWrite();
 }
 
-PEN_HOOK(void, _ZN14YDeviceManager16setLcdBrightnessEi, uint64 self, int value) {
-    origin(self, value);
-    mod::DimDisplay::getInstance().onVendorWrite();
-}
 
 PEN_HOOK(void, _ZN21YDeviceManagerPrivate16setLcdBrightnessEi, uint64 self, int value) {
     origin(self, value);

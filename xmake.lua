@@ -48,9 +48,9 @@ option_end()
 
 set_license('GPL-3.0-only')
 
-set_version('2.7.10')
+set_version('2.7.11')
 -- Increase for every published core package, including same-version revisions.
-set_configvar('UPDATE_BUILD', 1)
+set_configvar('UPDATE_BUILD', 3)
 
 set_allowedarchs('linux|arm64-v8a')
 

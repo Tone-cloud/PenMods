@@ -86,6 +86,89 @@ void writeMaps(int fd) {
     ::close(maps);
 }
 
+
+// ---- 额外取证（2.7.11）：SIGABRT 的 backtrace 常断在 libc 的 raise（帧指针不可用），
+// 光有 pc/lr 定位不到调用者。这里再抄一份寄存器，并沿栈扫描“落在可执行区间里的 8 字节值”
+// —— 那通常是返回地址；离线用 maps + addr2line 就能还原调用链。全部是异步信号安全的。
+
+struct MapRange {
+    unsigned long long start;
+    unsigned long long end;
+    bool               exec;
+};
+
+constexpr int kMaxMapRanges = 400;
+MapRange      g_ranges[kMaxMapRanges];
+int           g_rangeCount = 0;
+unsigned long long g_spRangeLo = 0;
+unsigned long long g_spRangeHi = 0;
+char          g_mapsScratch[262144];
+
+int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool hasText(const char* line, const char* needle) {
+    for (const char* p = line; *p; ++p) {
+        const char* a = p;
+        const char* b = needle;
+        while (*b && *a == *b) { ++a; ++b; }
+        if (!*b) return true;
+    }
+    return false;
+}
+
+void loadRanges(unsigned long long sp) {
+    g_rangeCount = 0;
+    g_spRangeLo  = 0;
+    g_spRangeHi  = 0;
+    const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return;
+    ssize_t total = 0;
+    ssize_t n     = 0;
+    while (total < (ssize_t)sizeof(g_mapsScratch) - 1
+           && (n = ::read(fd, g_mapsScratch + total, sizeof(g_mapsScratch) - 1 - (size_t)total)) > 0)
+        total += n;
+    ::close(fd);
+    g_mapsScratch[total > 0 ? total : 0] = 0;
+
+    char* p = g_mapsScratch;
+    while (*p) {
+        char* line = p;
+        while (*p && *p != '\n') ++p;
+        if (*p == '\n') { *p = 0; ++p; }
+
+        unsigned long long a = 0, b = 0;
+        char* q = line;
+        int   d = -1;
+        while (*q && *q != '-' && (d = hexNibble(*q)) >= 0) { a = a * 16 + (unsigned long long)d; ++q; }
+        if (*q != '-') continue;
+        ++q;
+        while (*q && *q != ' ' && (d = hexNibble(*q)) >= 0) { b = b * 16 + (unsigned long long)d; ++q; }
+        while (*q == ' ') ++q;
+        const bool exec = q[0] && q[1] && q[2] == 'x';
+        if (g_rangeCount < kMaxMapRanges) {
+            g_ranges[g_rangeCount].start = a;
+            g_ranges[g_rangeCount].end   = b;
+            g_ranges[g_rangeCount].exec  = exec;
+            ++g_rangeCount;
+        }
+        if (g_spRangeLo == 0 && sp >= a && sp < b) {
+            g_spRangeLo = a;
+            g_spRangeHi = b;
+        }
+    }
+}
+
+bool isExecAddress(unsigned long long v) {
+    for (int i = 0; i < g_rangeCount; ++i)
+        if (g_ranges[i].exec && v >= g_ranges[i].start && v < g_ranges[i].end) return true;
+    return false;
+}
+
 void crashHandler(int sig, siginfo_t* info, void* context) {
     // 同一时刻多个线程崩溃时只写第一份，其余线程直接按原信号退出。
     if (g_busy) {
@@ -136,6 +219,36 @@ void crashHandler(int sig, siginfo_t* info, void* context) {
             writeStr(fd, " sp=");
             writeHex(fd, (unsigned long long)uc->uc_mcontext.sp);
             writeStr(fd, "\n");
+
+            // 完整寄存器快照
+            writeStr(fd, "--- regs ---\n");
+            for (int i = 0; i < 31; ++i) {
+                writeStr(fd, "x");
+                writeDec(fd, i);
+                writeStr(fd, "=");
+                writeHex(fd, (unsigned long long)uc->uc_mcontext.regs[i]);
+                writeStr(fd, (i % 4 == 3) ? "\n" : " ");
+            }
+            writeStr(fd, "\n");
+
+            // 栈扫描：从 sp 到所在映射区的末尾，找“像代码地址”的值（候选返回地址）
+            loadRanges((unsigned long long)uc->uc_mcontext.sp);
+            writeStr(fd, "--- stack scan ---\n");
+            if (g_spRangeLo != 0) {
+                const unsigned long long sp    = (unsigned long long)uc->uc_mcontext.sp;
+                unsigned long long       addr  = (sp + 7) & ~7ULL;
+                int                      lines = 0;
+                for (; addr + 8 <= g_spRangeHi && lines < 64; addr += 8) {
+                    const unsigned long long v = *reinterpret_cast<const unsigned long long*>(addr);
+                    if (!isExecAddress(v)) continue;
+                    writeStr(fd, "stack+");
+                    writeHex(fd, addr - sp);
+                    writeStr(fd, " = ");
+                    writeHex(fd, v);
+                    writeStr(fd, "\n");
+                    ++lines;
+                }
+            }
         }
 #endif
 

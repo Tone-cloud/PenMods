@@ -2,7 +2,6 @@
 
 #include <QJsonDocument>
 #include <QStringList>
-#include <spdlog/spdlog.h>
 
 namespace mod::chatbot {
 
@@ -160,7 +159,7 @@ void injectToolDefinitions(QJsonObject& requestBody, const ToolRegistryOptions& 
                 names << type;
             }
         }
-        spdlog::info("注入工具: {}", names.join(QStringLiteral(", ")).toStdString());
+        qInfo().noquote() << QStringLiteral("注入工具:") << names.join(QStringLiteral(", "));
     }
 }
 

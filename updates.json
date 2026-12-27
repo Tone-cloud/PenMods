@@ -3,12 +3,12 @@
   "note": "PenMods 个人分支更新源（Tone-cloud/PenMods）。清单与安装包均可用 jsDelivr / GitHub 代理加速。",
   "versions": [
     {
-      "version": [2, 7, 11],
-      "build": 3,
-      "note": "2.7.11：合并上游 36 个提交；崩溃取证增强（寄存器+栈扫描）；含亮度细调、联网提示词、更新源等修复",
-      "size": 5736954,
-      "download": "https://github.com/Tone-cloud/PenMods/releases/download/v2.7.11/core-2.7.11.zip",
-      "md5": "c5364c38d665f9a654ad507836b26723"
+      "version": [2, 8, 0],
+      "build": 5,
+      "note": "2.8.0-fork.1：合并上游 V2.8.0-beta.1（45 个提交）；亮度细调页；联网提示词；崩溃取证增强（寄存器+栈扫描）",
+      "size": 5940003,
+      "download": "https://github.com/Tone-cloud/PenMods/releases/download/v2.8.0-fork.1/core-2.8.0.zip",
+      "md5": "2ff74bb3bb6e9a795852182f47a25500"
     }
   ]
 }

@@ -3,12 +3,363 @@
   "note": "PenMods 个人分支更新源（Tone-cloud/PenMods）。清单与安装包均可用 jsDelivr / GitHub 代理加速。",
   "versions": [
     {
-      "version": [2, 8, 0],
+      "version": [
+        2,
+        8,
+        0
+      ],
       "build": 5,
-      "note": "2.8.0-fork.1：合并上游 V2.8.0-beta.1（45 个提交）；亮度细调页；联网提示词；崩溃取证增强（寄存器+栈扫描）",
+      "note": "PenMods 2.8.0（个人分支 fork.1，build 5）｜合并上游 V2.8.0-beta.1（build 4）\n\n本版包含上游 V2.8.0-beta.1 的全部更新，并叠加本分支的改动。升级前建议备份聊天记录、词库与个人配置。\n\n【视频播放】（需播放器组件 1.0.7，本包已配套）\n• 后台纯音频播放：播放视频时底部新增耳机按钮，轻点即可切到后台只听音频（不解码画面、更省电）；后台可在下拉快捷面板的音乐卡片控制播放，点卡片回到视频画面。\n• 目录播放模式：长按耳机按钮可切换「播完停止 / 顺序播放 / 随机播放 / 单曲循环」，自动记住选择。\n• 交互更顺手：按 Home 键直接收起前台视频并保留后台音频；扫描查词时自动暂停并恢复；后台音频遵循音频播放器设置。\n• 修复从快捷面板音乐卡片切回前台视频时的掉帧、卡顿，减少后台离屏页面的无效绘制。\n\n【扫描查词与文字识别】\n• 按需使用 DeepSeek OCR：日常扫描默认本地识别，速度不受影响；查词结果页新增 AI 按钮，手写体或复杂排版可按需调用 DeepSeek OCR 重新识别。\n• 设置项整合：相关开关合并至「文字和语音识别」页面（集中管理 PP-OCRv5、精度优先与 DeepSeek OCR）。\n• 修复连续扫描预览与重试问题：连续扫描停留在拍照预览界面，不再误触发退出或漏图；重试识别不再混入上一轮图片。\n\n【AI 助手与公式渲染】\n• 「更多」菜单全面改版：更清晰的矢量图标与深色紧凑卡片布局，加入平滑的开关与翻页动画，修复空白帧闪烁和滑动误触。\n• 公式渲染启动更快：开机约 4 秒后台预热渲染服务，缩短第一次显示公式的等待。\n• 长对话发送不卡顿：修复历史会话较多时点击发送按钮明显卡住。\n• 排版修复：行内加粗、斜体、删除线、行内代码不再被拆成单独一行；修复公式/Markdown 加载期间气泡行高过小导致的重叠与错位。\n\n【界面体验、输入法与实用功能】\n• 内置「使用指南」：更多设置 → 系统、关于 PenMods、AI 助手、输入法设置页均有入口。\n• 软件更新页重新设计：状态圆点与胶囊按钮展示每个组件的状态，下载显示进度百分比，优化重启确认弹窗与连接状态子页。\n• 输入法：新增「拼 / 中」一键切换键；优化紧凑键盘按键比例与间距；候选词栏改为无边框样式（首词胶囊高亮）；切换拼音模式自动保持滚动位置。\n• 历史记录密码锁：密码保护场景设置新增「历史记录上锁」，未设密码时不允许误开启。\n• 细节与修复：统一设置页字号层级与间距、滚动列表上下边缘渐变；修复文件多选确认按钮不可用；修复连续打开不同静态 WebP 误用旧缓存；新增安装指南，同步 penmods-installer 至 v3.1.0。\n\n【开机提速与底层稳定性】\n• 字体缓存跨重启持久化：开机不再重新扫描全部系统字体。\n• 主键盘异步预加载：启动不再阻塞标题栏显示。\n• 更新启动器校验缓存（需完整迁移包生效）：加快后续重启。\n• 自动息屏与触摸恢复：修复部分设备冷启动触摸控制器未就绪导致守护进程退出、无法自动息屏。\n• 音频输出恢复：修复切换蓝牙/音频路由及熄屏唤醒后偶发无声。\n• 充电状态更准确：优先读取原生电池状态并提高轮询频率，减少低电流充电误判。\n\n【本分支改动（Tone-cloud/PenMods）】\n• 亮度细调：设置 → 屏幕相关设定 → 亮度细调；1–255 无级滑杆，极暗/偏暗/柔和/适中/明亮/最亮预设，更暗/暗一点/亮一点/更亮按钮，可一键跟随系统；重启、亮屏后保持（接入供应商亮度 setter，不轮询）。\n• 联网搜索：开启 DeepSeek 原生联网时，系统提示要求必须使用内置联网搜索、禁止用 shell 的 curl 抓网页；shell 仅用于本机文件、系统状态与诊断。\n• 崩溃取证增强：/userdisk/PenMods/crash.log 记录信号、pc/lr/sp、x0–x30 寄存器快照、栈扫描候选返回地址与内存映射（最多 256 KiB），写完按原信号退出。\n• 更新源改为本仓库：jsDelivr 清单 + GitHub 代理（gh-proxy.com 等）加速；自身版本不在清单中时按「已是最新」处理，避免被官方包覆盖。\n• 公式服务更稳：端口被占时若已有健康的本项目 MathJax 服务则直接接管复用（不再提示「公式服务端口已被其他程序占用」），服务退出后自动重新拉起；同一错误只提示一次。\n• 配套组件：视频播放器 1.0.7、MathJax 1.0.1、PP-OCRv5 1.0.0。\n• 本机系统调优（不随安装包）：zram 作为第一优先 swap、deadline IO 调度、noatime/commit=30、关闭壁纸轮播。",
       "size": 5940003,
       "download": "https://github.com/Tone-cloud/PenMods/releases/download/v2.8.0-fork.1/core-2.8.0.zip",
       "md5": "2ff74bb3bb6e9a795852182f47a25500"
+    }
+  ],
+  "components": [
+    {
+      "id": "core",
+      "name": "PenMods 主程序",
+      "versions": [
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.0/core_v2.7.0.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "776c355148531618f3a03c28f17fa8c0",
+          "model": "YDP02X",
+          "note": "统一软件更新中心：主程序与播放器、MathJax、PP-OCRv5 可独立下载安装；支持自动检查与逐项自动更新。先暂存，下次启动切换，启动验证失败自动回退。首次升级自动安装独立启动器；配置与聊天记录保留。",
+          "sha256": "0296998766136af9074dc23f13b803db92a142f85f547814351f552ce6422c94",
+          "size": 5204710,
+          "unpacked_size": 11525656,
+          "version": [
+            2,
+            7,
+            0
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.3/core_v2.7.3.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "4850fd98bccc5c3bf2a1a93d560b6f96",
+          "model": "YDP02X",
+          "note": "2.7.3：修复更新启动器冷启动故障；2.7.0/2.7.1 用户必须手动执行本版完整迁移包以更新 helper 和启动入口，仅更新 core 无法修复。教程见 V2.7.3 发布页。新增聊天自动标题、历史管理与循环朗读，播放器请同时更新至 1.0.5。",
+          "sha256": "09098b8b5777df1edca92c78d7ccc68eb93142841b46e5211e12516f30b0faa0",
+          "size": 5250578,
+          "unpacked_size": 11657456,
+          "version": [
+            2,
+            7,
+            3
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.4/core_v2.7.4.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "dbd54510c0fbba6de598f4c69f57ce14",
+          "model": "YDP02X",
+          "note": "2.7.4：AI 助手保留草稿和附件，新增持久化厂商搜索开关，修复工具卡片位置及旧历史恢复；新增蓝牙耳机电量显示与 HFP 上报，修复空格键高亮、熄屏循环朗读和音乐定时关机。2.7.0/2.7.1 用户仍须执行完整迁移包修复启动器。",
+          "sha256": "867838f0a124ac7a8089bb315e0ba67429c4545dcaf25f0498454ae0b4e37470",
+          "size": 5303097,
+          "unpacked_size": 11819368,
+          "version": [
+            2,
+            7,
+            4
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.5/core_v2.7.5.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "ab8bd96d390fe95f1a67efc85da03c8c",
+          "model": "YDP02X",
+          "note": "2.7.5：新增连续扫描、可配置图像区域与拼接；文件管理支持受保护的系统目录浏览及删除确认，插件管理可单独加锁；新增独立流式 AI 纯翻译及原生回退；修复扫描打断音乐、熄屏后反复唤醒和唤醒事件不完整。2.7.0/2.7.1 用户仍须执行完整迁移包修复启动器。",
+          "sha256": "f5b17a31ca7724f0035795f888a621e94cf53af804d2013c8d575485ae60e1ff",
+          "size": 5334820,
+          "unpacked_size": 11892896,
+          "version": [
+            2,
+            7,
+            5
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.6-r1/core_v2.7.6-r1.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "822293a577d10ea86632d8f236bda2af",
+          "model": "YDP02X",
+          "note": "2.7.6-r1：恢复被旧资源覆盖的 AI 助手、拍照扫描、语音和模型设置，修正扫描帧归属、仅图片拍摄及键盘取消交互；保留新版软件更新界面。软件内版本仍为 2.7.6，已装原版 2.7.6 的用户须手动安装本修订迁移包。播放器、MathJax、PP-OCRv5 沿用原发布组件。",
+          "sha256": "090fb820d8fde7479cbe3c348e44f912a16279a83badef6d83b65e0efb2de627",
+          "size": 5461403,
+          "unpacked_size": 12153872,
+          "version": [
+            2,
+            7,
+            6
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "build": 1,
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.7/core_v2.7.7.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "60aa4ea368ca78720a45086c29162d0d",
+          "model": "YDP02X",
+          "note": "2.7.7（build 1）：新增独立递增构建号，后续同版本修订也可提示更新；贯通下载、暂存、待重启、启动确认与失败回滚，兼容旧清单和正常工作的旧启动器。包含 2.7.6-r1 的 AI 助手及拍照扫描资源修复。播放器、MathJax、PP-OCRv5 沿用已有组件；2.7.0/2.7.1 用户仍须手动执行完整迁移包。",
+          "sha256": "7154e73ea2157b4738b7cfc5d65febb224e508cfb966cfb3834b9237f019b27f",
+          "size": 5463527,
+          "unpacked_size": 12158032,
+          "version": [
+            2,
+            7,
+            7
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "build": 2,
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.8/core_v2.7.8.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "247a588ca03899a38bf4040754ef8b27",
+          "model": "YDP02X",
+          "note": "2.7.8（build 2）：改进 AI 会话、快捷面板和用量统计，支持仅发送图片；修复蓝牙重连、HFP 电量、低电流充电识别和语音后续播；查词历史支持多选隐藏，完善插件锁和壁纸显示。",
+          "sha256": "060625e410088e43c4a0747b61b40d67751d4155b6cff5334373d5f4f4be0a3b",
+          "size": 5711236,
+          "unpacked_size": 12741296,
+          "version": [
+            2,
+            7,
+            8
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "build": 3,
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.7.8-r1/core_v2.7.8-r1.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "ed0bc1eecdee97e2309d93f72767588c",
+          "model": "YDP02X",
+          "note": "2.7.8（build 3）：关闭 Shell 工具后，已启用的联网搜索仍可用；快捷面板改称「Shell 工具」。",
+          "sha256": "805870b91e05a517b4e6376f1775e6b0006fe4b0443f1f99aa1d64f661b10ef2",
+          "size": 5706702,
+          "unpacked_size": 12739864,
+          "version": [
+            2,
+            7,
+            8
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "build": 4,
+          "channel": "dev",
+          "download": "https://cdn.jsdelivr.net/gh/lyrecoul/penmods-ota@v2.8.0-beta.1/core_v2.8.0-beta.1.zip",
+          "health_protocol": 1,
+          "id": "core",
+          "md5": "a80017f1eced86683271228cb45bc323",
+          "model": "YDP02X",
+          "note": "【测试版】2.8.0-beta.1（build 4）：内嵌视频播放器支持后台纯音频播放与目录播放模式（需同步更新播放器至 1.0.7）；新增内置使用指南、查词按需 DeepSeek OCR 与历史记录密码锁；软件更新页、输入法拼音栏与 AI 助手菜单全面改版，并加速开机与公式预热。本版为测试版，包含较多新功能与底层重构，升级前请知悉。",
+          "sha256": "d6fc691240877f8b2f1832630d61968229812a7d0fda10da35381f7fa10fe4c9",
+          "size": 5920355,
+          "unpacked_size": 13373224,
+          "version": [
+            2,
+            8,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "id": "player",
+      "name": "视频播放器",
+      "versions": [
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.0/ffmpegplayer-plugin.zip",
+          "id": "player",
+          "model": "YDP02X",
+          "note": "内嵌视频播放器，保留缩放与字幕支持；安装后重启生效。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.0"
+            }
+          },
+          "sha256": "2569ec3788c4cd35999ef0d753a6de2807cf113c0af656bf19f52d925632f612",
+          "size": 5798553,
+          "unpacked_size": 12566779,
+          "version": [
+            1,
+            0,
+            3
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.3/ffmpegplayer-plugin.zip",
+          "id": "player",
+          "model": "YDP02X",
+          "note": "2.7.3：修复更新启动器冷启动故障；2.7.0/2.7.1 用户必须手动执行本版完整迁移包以更新 helper 和启动入口，仅更新 core 无法修复。教程见 V2.7.3 发布页。新增聊天自动标题、历史管理与循环朗读，播放器请同时更新至 1.0.5。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.3"
+            }
+          },
+          "sha256": "567ebf6ab4f94a1f64966bcf3e03ab9e5e1c49dcba43ab52fb0a1f12d0902a12",
+          "size": 5852127,
+          "unpacked_size": 12703539,
+          "version": [
+            1,
+            0,
+            5
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.6/ffmpegplayer-plugin.zip",
+          "id": "player",
+          "model": "YDP02X",
+          "note": "播放器 1.0.6：改善停止播放、切换媒体和退出页面卡顿，修复快速切换媒体稳定性和字幕对齐。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.6"
+            }
+          },
+          "sha256": "19a5451b730c75815abc0084fd9aa3f48b4eae65cc12f824a28fe588d9ed7fe8",
+          "size": 5872512,
+          "unpacked_size": 12770195,
+          "version": [
+            1,
+            0,
+            6
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "build": 1,
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.8.0-beta.1/ffmpegplayer-plugin.zip",
+          "id": "player",
+          "model": "YDP02X",
+          "note": "【测试版】播放器 1.0.7：支持视频后台纯音频播放与目录播放模式（播完停止/顺序/随机/循环），后台切回前台画面更流畅；需搭配主程序 2.8.0-beta.1 及以上使用。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.8.0"
+            }
+          },
+          "sha256": "540cab14b95d540dbd1f26af6b58718596c0df3bd57a9f4e70dfac5e64d0a977",
+          "size": 5874773,
+          "unpacked_size": 12773107,
+          "version": [
+            1,
+            0,
+            7
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mathjax",
+      "name": "MathJax 公式渲染",
+      "versions": [
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.0/mathjax-server.zip",
+          "id": "mathjax",
+          "model": "YDP02X",
+          "note": "本地数学公式渲染，renderer 3；需在 AI 助手设置中启用数学渲染。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.0"
+            }
+          },
+          "sha256": "ac4097a6445e3f00c081cba63ce301474c15c6b951171b60723ffdebd2fa853a",
+          "size": 31682711,
+          "unpacked_size": 98442070,
+          "version": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.6/mathjax-server.zip",
+          "id": "mathjax",
+          "model": "YDP02X",
+          "note": "MathJax：新增 3 路并行渲染与结果缓存，改善多公式渲染效率，继续使用设备系统中文字体。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.6"
+            }
+          },
+          "sha256": "30725f5aef72915381be437b5769248019063c1091bae4b54b98fd0edf5cf3cb",
+          "size": 33548012,
+          "unpacked_size": 102312236,
+          "version": [
+            1,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ppocr",
+      "name": "PP-OCRv5 识别",
+      "versions": [
+        {
+          "arch": "aarch64",
+          "channel": "dev",
+          "download": "https://github.com/Lyrecoul/PenMods/releases/download/V2.7.0/ppocr-package.zip",
+          "id": "ppocr",
+          "model": "YDP02X",
+          "note": "实验性 PP-OCRv5 识别；安装后仍需在系统微调中手动启用。",
+          "requires": {
+            "core": {
+              "max_exclusive": "3.0.0",
+              "min": "2.7.0"
+            }
+          },
+          "sha256": "25d08f2332f195027f839d5785dd662ec3d298a8867636647156a9d57e34cfc5",
+          "size": 8302653,
+          "unpacked_size": 12317843,
+          "version": [
+            1,
+            0,
+            0
+          ]
+        }
+      ]
     }
   ]
 }

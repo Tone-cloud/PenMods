@@ -9,7 +9,9 @@
 #include <QHostAddress>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QAbstractSocket>
 #include <QTcpServer>
+#include <QTcpSocket>
 #include <signal.h>
 #include <sys/prctl.h>
 #include <unistd.h>
@@ -103,7 +105,7 @@ bool MathServerRuntime::installed() const {
 }
 bool    MathServerRuntime::enabled() const { return mConfig.value("enabled").toBool(false); }
 QString MathServerRuntime::path() const { return installed() ? mManagedPath : QString(); }
-bool   MathServerRuntime::running() const { return mProcess && mProcess->state() == QProcess::Running && !mStopping; }
+bool   MathServerRuntime::running() const { return (mProcess && mProcess->state() == QProcess::Running && !mStopping) || mExternal; }
 qint64 MathServerRuntime::processId() const { return mProcess ? mProcess->processId() : 0; }
 
 void MathServerRuntime::state(const QString& text) {
@@ -114,8 +116,31 @@ void MathServerRuntime::state(const QString& text) {
 void MathServerRuntime::error(const QString& text) {
     mWanted = false;
     if (!mProcess) mTransition.stop();
+    // 同一个错误只上报一次：MathServerMonitor 探测定时器每 500ms 会重新调用 start()，
+    // 重复 emit failed 会让聊天页每 500ms 弹一次错误 toast 并刷满日志。
+    const bool repeated = (mStatus == text);
     state(text);
-    if (failed) failed(text);
+    if (failed && !repeated) failed(text);
+}
+
+// 端口被占时先确认占着它的到底是谁：如果是本项目健康的公式服务（例如上一个应用实例
+// 遗留、尚未退出的 mathjax-server，/health 返回 status=ok），直接接管复用即可，没必要
+// 报「端口被其他程序占用」；不是才当错误处理。
+bool MathServerRuntime::hasHealthyLocalService() const {
+    QTcpSocket   socket;
+    socket.connectToHost(QHostAddress::LocalHost, mPort);
+    if (!socket.waitForConnected(300)) return false;
+    socket.write("GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    QByteArray    reply;
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 1200 && reply.size() < 8192) {
+        if (socket.bytesAvailable() == 0 && socket.state() != QAbstractSocket::ConnectedState) break;
+        if (!socket.waitForReadyRead(100)) continue;
+        reply += socket.readAll();
+        if (reply.contains("\"status\":\"ok\"")) break;
+    }
+    return reply.contains("\"status\":\"ok\"");
 }
 
 bool MathServerRuntime::recognized(const QString& path) {
@@ -225,6 +250,12 @@ bool MathServerRuntime::start() {
     }
     mWanted = true;
     if (mProcess && !mStopping && mRunningPath == selected) return true;
+    if (mExternal && mRunningPath == selected) {
+        // 之前接管的外部服务还活着就继续用；它已经退出的话清掉标记重新拉起。
+        if (hasHealthyLocalService()) return true;
+        mExternal = false;
+        mRunningPath.clear();
+    }
     drive();
     return mWanted;
 }
@@ -249,8 +280,14 @@ void MathServerRuntime::drive() {
     }
     if (selected.isEmpty()) {
         mTransition.stop();
+        mExternal = false;
         state("公式服务已停止");
         return;
+    }
+    if (mExternal) {
+        if (mRunningPath == selected) return;
+        mExternal = false;
+        mRunningPath.clear();
     }
     if (!mRetirementStarted) {
         mRetiring          = oldServers();
@@ -280,10 +317,22 @@ void MathServerRuntime::drive() {
     mRetiredPaths.clear();
     QTcpServer portProbe;
     if (!portProbe.listen(QHostAddress::Any, mPort)) {
+        if (hasHealthyLocalService()) {
+            // 端口上是健康的公式服务（多半是上一实例遗留未退出的）：接管复用，不报错。
+            mExternal          = true;
+            mRunningPath       = selected;
+            mRetirementStarted = false;
+            mRetiring.clear();
+            mRetiredPaths.clear();
+            mTransition.stop();
+            state("公式服务已在运行（复用现有服务）");
+            return;
+        }
         error("公式服务端口已被其他程序占用；未终止无关进程");
         return;
     }
     portProbe.close();
+    mExternal = false;
     auto* process = new OwnedMathProcess(this);
     mProcess      = process;
     mRunningPath  = selected;

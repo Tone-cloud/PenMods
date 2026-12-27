@@ -53,12 +53,15 @@ private:
     QList<Identity>    mRetiring;
     quint16            mPort;
     bool               mWanted = false, mStopping = false, mRetirementStarted = false;
+    // 端口上已经是健康的本项目公式服务（上一实例遗留或外部启动）时接管复用，不再重复报错。
+    bool               mExternal = false;
 
     bool            commit(const QJsonObject& config);
     void            drive();
     void            state(const QString& text);
     void            error(const QString& text);
     QList<Identity> oldServers() const;
+    bool            hasHealthyLocalService() const;
     static Identity identity(qint64 pid);
     static bool     sameProcess(const Identity& identity);
     static bool     recognized(const QString& path);

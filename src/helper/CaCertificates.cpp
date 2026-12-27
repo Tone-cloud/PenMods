@@ -8,15 +8,15 @@
 
 #include "common/Event.h"
 
+#include <QQmlContext>
+#include <QQuickView>
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSslCertificate>
 #include <QSslConfiguration>
-
-#include <QQmlContext>
-#include <QQuickView>
 
 #include <cerrno>
 #include <cstring>
@@ -253,7 +253,7 @@ bool mountOverSystemStore(const QString& stagingDir, spdlog::logger& log) {
 } // namespace
 
 CaCertificates::CaCertificates() : Logger("CaCertificates") {
-    QObject::connect(&Event::getInstance(), &Event::beforeUiInitialization, [this]() { _install(); });
+    QObject::connect(&Event::getInstance(), &Event::beforeUiInitialization, [this](QQuickView&, QQmlContext*) { _install(); });
 }
 
 void CaCertificates::_install() {

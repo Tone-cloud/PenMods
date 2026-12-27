@@ -13,7 +13,6 @@
 #include "Version.h"
 
 #include <QSaveFile>
-#include <set>
 
 namespace fs = std::filesystem;
 
@@ -166,7 +165,8 @@ Config::Config() : Logger("Config") {
             {"pause_on_scan", false},
             {"hide_floating_window", false},
             {"quick_panel_music_view", false},
-            {"remember_playback_progress", false}
+            {"remember_playback_progress", false},
+            {"video_play_mode", "once"}
         }},
         {"wallpaper", {
             {"mode", 0},
@@ -288,6 +288,10 @@ Config::Config() : Logger("Config") {
                 {"blocklist", json::array()}
             }},
             {"math_render", {
+                {"enabled", false}
+            }},
+            // 扫描完成后的单词页按需用 DeepSeek OCR 重新识别本次扫描图（不影响本地扫描流程）。
+            {"ocr_button", {
                 {"enabled", false}
             }}
         }}

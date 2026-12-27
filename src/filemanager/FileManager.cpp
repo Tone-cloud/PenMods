@@ -476,6 +476,7 @@ bool FileManager::getOrderReversed() const { return mOrderReversed; }
 void FileManager::setOrder(int order) {
     if (mOrder != order) {
         mOrder                 = order;
+        mCfg                   = Config::getInstance().read(mClassName);
         mCfg["order"]["basic"] = order;
         WRITE_CFG;
         emit orderChanged();
@@ -485,6 +486,7 @@ void FileManager::setOrder(int order) {
 void FileManager::setOrderReversed(bool val) {
     if (mOrderReversed != val) {
         mOrderReversed            = val;
+        mCfg                      = Config::getInstance().read(mClassName);
         mCfg["order"]["reversed"] = val;
         WRITE_CFG;
         emit orderReversedChanged();
@@ -573,27 +575,18 @@ void FileManager::_initCurrentDir() {
             list.begin(),
             list.end(),
             [isReversed, sortByTime, sortBySize](const QFileInfo& a, const QFileInfo& b) {
-                // 始终将文件夹排在文件前面（不受反向排序影响）
-                // 如果 a 是文件夹而 b 不是，a 应该排在前面
+                // 文件夹始终排在前面（不受反向排序影响）
                 if (a.isDir() && !b.isDir()) {
                     return true;
                 }
-                // 如果 b 是文件夹而 a 不是，b 应该排在前面
                 if (!a.isDir() && b.isDir()) {
                     return false;
                 }
 
-                // 如果两者都是软链接或都不是软链接，继续下面的排序逻辑
-                // 如果其中一个为软链接，另一个不是，优先显示非软链接
-                if (a.isSymLink() && !b.isSymLink()) {
-                    return false; // 软链接排在后面
-                }
-                if (!a.isSymLink() && b.isSymLink()) {
-                    return true; // 非软链接排在前面
-                }
+                // 软链接排在同类非软链接之后
+                if (a.isSymLink() && !b.isSymLink()) return false;
+                if (!a.isSymLink() && b.isSymLink()) return true;
 
-                // 如果两者都是文件夹或都是文件，继续下面的排序逻辑
-                // 内部比较 lambda
                 auto compareLogic = [&](const QFileInfo& fa, const QFileInfo& fb) -> bool {
                     QString nameA = fa.fileName();
                     QString nameB = fb.fileName();
@@ -616,7 +609,6 @@ void FileManager::_initCurrentDir() {
                     return FileManager::naturalCompare(nameA, nameB);
                 };
 
-                // 根据 isReversed 决定顺序
                 if (isReversed) {
                     return compareLogic(b, a);
                 } else {
@@ -693,6 +685,7 @@ bool FileManager::getHidePairedLyrics() const { return mHidePairedLyrics; }
 void FileManager::setHidePairedLyrics(bool val) {
     if (mHidePairedLyrics != val) {
         mHidePairedLyrics          = val;
+        mCfg                       = Config::getInstance().read(mClassName);
         mCfg["hide_paired_lyrics"] = val;
         WRITE_CFG;
         emit hidePairedLyricsChanged();
@@ -704,6 +697,7 @@ bool FileManager::getShowHiddenFiles() const { return mShowHiddenFiles; }
 void FileManager::setShowHiddenFiles(bool val) {
     if (mShowHiddenFiles != val) {
         mShowHiddenFiles          = val;
+        mCfg                      = Config::getInstance().read(mClassName);
         mCfg["show_hidden_files"] = val;
         WRITE_CFG;
         emit showHiddenFilesChanged();

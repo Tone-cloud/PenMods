@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,8 +16,6 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QObject>
-#include <QProcess>
-#include <QQueue>
 #include <QSet>
 #include <QThreadPool>
 #include <QTimer>
@@ -30,62 +27,34 @@
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
 
+#include "chatbot/ActiveModelState.h"
+#include "chatbot/AttachmentPipeline.h"
+#include "chatbot/AutoTitleService.h"
+#include "chatbot/BalanceClient.h"
 #include "chatbot/ContextBudget.h"
+#include "chatbot/ContextCompactor.h"
+#include "chatbot/HttpRequestRunner.h"
+#include "chatbot/MessageComposer.h"
+#include "chatbot/ModelCatalog.h"
+#include "chatbot/PdfAttachmentResolver.h"
+#include "chatbot/PromptCatalog.h"
 #include "chatbot/PromptPrefix.h"
+#include "chatbot/RequestBuilder.h"
+#include "chatbot/SessionData.h"
+#include "chatbot/SessionManager.h"
+#include "chatbot/ShellToolExecutor.h"
+#include "chatbot/StreamSession.h"
+#include "chatbot/ToolCoordinator.h"
+#include "chatbot/ToolRegistry.h"
+#include "chatbot/UsageTracker.h"
+#include "chatbot/VisionProxyClient.h"
+#include "chatbot/WebSearchService.h"
 #include "common/service/Logger.h"
 #include "shell/ShellCommandPolicy.h"
 
 namespace mod::chatbot {
 
 class MathServerRuntime;
-
-// 消息内容部分（多模态）
-struct MessagePart {
-    QString type;      // "text" | "image_url" | "input_audio" | "file"
-    QString text;      // type=text
-    QString url;       // type=image_url：HTTP URL 或 data:image/...;base64,...
-    QString data;      // type=input_audio：base64 音频数据
-    QString format;    // type=input_audio：格式 (mp3/wav/ogg 等)
-    QString localPath; // 持久化附件的绝对路径
-    QString name;      // 附件显示名称
-    QString mimeType;  // 附件 MIME 类型
-    QString language;  // 文本附件的语法语言
-    qint64  size = 0;  // 附件字节数
-};
-
-// 单条消息（纯文本或多模态）
-struct MessageData {
-    QString              messageId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    // Local display metadata. messageToJson deliberately excludes these fields.
-    QVariantList         toolStates;
-    QString              role;          // "user" | "assistant" | "system" | "tool"
-    QString              content;       // 纯文本（无多模态时使用）
-    QString              reasoning;     // 模型推理摘要（不发送回 API）
-    QVector<MessagePart> parts;         // 多模态内容（非空时优先于 content）
-    QString              toolCallId;    // role=tool 时
-    QString              toolCallsJson; // role=assistant 且有 tool_calls 时，原始 JSON 字符串
-
-    bool isMultimodal() const { return !parts.isEmpty(); }
-};
-
-// 单个会话的完整数据
-struct SessionData {
-    QString              id;
-    QString              title;
-    QString              createdAt;
-    QString              updatedAt;
-    QString              lastConversationAt;
-    bool                 manualTitle       = false;
-    /// 标题是"发送时用用户原话前几十字兜出来的预览"（QML setSessionPreviewTitle），
-    /// 不是真正生成/用户改过的标题：原生会话标题到了以后应当覆盖它。
-    bool                 previewTitle      = false;
-    int                  completedRounds   = 0;
-    int                  titleAttemptRound = 0;
-    QString              lastCompletedUserId;
-    QSet<QString>        completedUserIds; // Survives message truncation and regeneration.
-    QVector<MessageData> messages;
-    ContextSummary       contextSummary;
-};
 
 class ChatBot : public QObject, public Singleton<ChatBot>, private Logger {
     Q_OBJECT
@@ -308,35 +277,35 @@ public:
     // 助手偏好（工具开关 / 简洁模式 / reasoning effort）与余额、用量统计
     bool        getToolsEnabled() const { return m_toolsEnabled; }
     void        setToolsEnabled(bool enabled);
-    QString     getReasoningEffort() const { return m_reasoningEffort; }
+    QString     getReasoningEffort() const { return m_activeModel.reasoningEffort(); }
     void        setReasoningEffort(const QString& effort);
     QVariantMap getUsageStats() const;
     Q_INVOKABLE void refreshBalance();
-    QString     getBalanceText() const { return m_balanceText; }
-    bool        getBalanceLoading() const { return m_balanceLoading; }
+    QString     getBalanceText() const { return m_balanceClient.text(); }
+    bool        getBalanceLoading() const { return m_balanceClient.loading(); }
     bool        getCompactMode() const { return m_compactMode; }
     void        setCompactMode(bool compact);
 
-    bool getCapText() const { return m_capText; }
-    bool getCapVision() const { return m_capVision; }
+    bool getCapText() const { return m_activeModel.capText(); }
+    bool getCapVision() const { return m_activeModel.capVision(); }
     bool getCapPdf() const;
-    bool getCapAudio() const { return m_capAudio && !deepseekAdapterActive(); }
-    bool getCapToolCall() const { return m_capToolCall; }
-    bool getCapReasoning() const { return m_capReasoning; }
-    bool getCapImageGeneration() const { return m_capImageGeneration && !deepseekAdapterActive(); }
+    bool getCapAudio() const { return m_activeModel.capAudio(); }
+    bool getCapToolCall() const { return m_activeModel.capToolCall(); }
+    bool getCapReasoning() const { return m_activeModel.capReasoning(); }
+    bool getCapImageGeneration() const { return m_activeModel.capImageGeneration(); }
 
-    QString getProxyVisionModelId() const { return m_proxyVisionModelId; }
+    QString getProxyVisionModelId() const { return m_activeModel.proxyVisionModelId(); }
     void    setProxyVisionModelId(const QString& v);
-    QString getProxyVisionPrompt() const { return m_proxyVisionPrompt; }
+    QString getProxyVisionPrompt() const { return m_activeModel.proxyVisionPrompt(); }
     void    setProxyVisionPrompt(const QString& v);
 
     bool    getNativeSearchActive() const;
-    bool    getNativeSearchEnabled() const { return m_nativeSearchEnabled; }
+    bool    getNativeSearchEnabled() const { return m_webSearch.nativeEnabled(); }
     void    setNativeSearchEnabled(bool v);
-    QString getSearchProvider() const { return m_searchProvider; }
-    bool    getSearchEnabled() const { return m_searchEnabled; }
+    QString getSearchProvider() const { return m_webSearch.provider(); }
+    bool    getSearchEnabled() const { return m_webSearch.enabled(); }
     bool    getSearchConfigured() const { return searchConfigured(); }
-    int     getSearchCount() const { return m_searchCount; }
+    int     getSearchCount() const { return m_webSearch.count(); }
     void    setSearchProvider(const QString& provider);
     void    setSearchEnabled(bool v);
     void    setSearchCount(int count);
@@ -347,12 +316,12 @@ public:
     bool getDeepseekSessionTitleActive() const;
     bool getFileParsingActive() const;
 
-    bool getTavilyEnabled() const { return m_searchProvider == "tavily" && m_searchEnabled; }
-    bool getTavilyConfigured() const { return !m_searchTavilyKey.isEmpty(); }
+    bool getTavilyEnabled() const { return m_webSearch.tavilyEnabled(); }
+    bool getTavilyConfigured() const { return m_webSearch.tavilyConfigured(); }
     void setTavilyEnabled(bool v);
 
-    bool    getShellToolEnabled() const { return m_shellToolEnabled; }
-    QString getShellMode() const { return QString::fromLatin1(mod::shell::toolModeName(m_shellMode)); }
+    bool    getShellToolEnabled() const { return m_shellExecutor.enabled(); }
+    QString getShellMode() const { return m_shellExecutor.modeName(); }
     void    setShellToolEnabled(bool v);
     void    setShellMode(const QString& mode);
 
@@ -445,66 +414,36 @@ private:
     QThreadPool            m_markdownPool;
     QMutex                 m_markdownRequestsMutex;
     QSet<QString>          m_markdownRequests;
-    QList<QNetworkReply*>  m_activeReplies;
+    HttpRequestRunner      m_httpRunner;
     bool                   m_cancelled        = false;
     bool                   m_resetting        = false; // resetService 防重入
-    bool                   m_streamEndEmitted = false;
-    bool                   m_streamProtocolCompleted = false;
     int                    m_requestSeq       = 0;
     QString                m_responseMessageId;
     QString                m_responseSessionId;
-    QVariantList           m_responseToolStates;
-    bool                   m_toolFlushScheduled = false;
-    void prepareTool(int index, const json& call);
+    ToolCoordinator        m_toolCoordinator;
+    void prepareTool(int index, const QJsonObject& call);
     void updateTool(const QString& callId, const QString& state, const QString& text,
                     const QString& result = QString());
     void publishTool(QVariantMap state);
     void finishOutstandingTools(const QString& state, const QString& reason);
     void updateServerTool(const QJsonObject& item, const QString& state);
     void attachResponseMetadata(MessageData& message) const;
+    void commitAssistantMessage(
+        const QString&              content,
+        const QString&              reasoning,
+        const QString&              toolCallsJson = QString(),
+        const QVector<MessagePart>& parts         = {},
+        bool                        emitChanged   = true
+    );
     void persistPartialResponse();
 
-    // 发给 API 的系统提示：默认提示 + （联网生效时）联网优先指令。
+    // 发给 API 的系统提示：默认提示 + （联网生效时）联网必需指令。
     QString systemPromptForRequest() const;
 
-    QString m_apiKey;
-    QString m_apiEndpoint;
-    QString m_model;
-    QString m_apiProtocol = "chat_completions";
-    qreal   m_temperature;
-    QString m_defaultPrompt;
-    bool    m_isStreaming;
-
-    // 当前活动模型的额外请求体参数（JSON object 字符串）
-    json m_extraParams;
-
-    // 当前活动模型的能力标志
-    bool    m_capText                 = true;
-    bool    m_capVision               = false;
-    bool    m_capPdf                  = false;
-    bool    m_capAudio                = false;
-    bool    m_capToolCall             = false;
-    bool    m_capReasoning            = false;
-    bool    m_capImageGeneration      = false;
-    bool    m_nativeWebSearchEnabled  = false;
-    QString m_nativeWebSearchProvider = "auto";
-    QString m_reasoningEffort;
-    int     m_maxContextSize = 0;
-
-    // DeepSeek 官方 API 适配。缺省全 false：旧配置没有这些字段时一律按关闭处理，
-    // normalizeModel 只补默认值，不会把旧模型判成非法。
-    bool m_deepseekAdapter   = false;
-    bool m_capNativeWebTools = false; // 声明 deepseek_web_search
-    bool m_capFileParsing    = false; // 启用 PDF 解析并放宽非 PDF 文本的扩展名限制
-    bool m_capReadUrl        = false; // 声明 deepseek_read_url
-    bool m_capSessionTitle   = false; // 请求体带 title:{enabled:true}
-    bool m_capMetaMarker     = false; // 每轮插入 latest_reminder 元信息消息
-    // 已为该会话请求过原生标题：官方建议只在会话第一次请求上开 title（最多等 5 秒）。
-    // 纯内存态；重启后重发一次也无害，因为已有标题不会被覆盖。
-    QSet<QString> m_nativeTitleRequested;
-
-    QString m_proxyVisionModelId;
-    QString m_proxyVisionPrompt = "请详细描述这张图片的内容。如果图片中有文字，请完整转录。";
+    ActiveModelState m_activeModel;
+    qreal            m_temperature;
+    QString          m_defaultPrompt;
+    bool             m_isStreaming;
 
     QVector<MessageData>&       currentMessages();
     const QVector<MessageData>& currentMessages() const;
@@ -514,43 +453,23 @@ private:
     // 也不得按条数截断。历史列表里的对话数由 getSessions() 按实际对话消息统计。
 
     // 会话管理
-    QMap<QString, SessionData> m_sessions;
-    QString                    m_currentSessionId;
-    QString                    m_sessionsPath;
-    QTimer*                    m_saveTimer = nullptr;
-    QThreadPool                m_sessionSavePool;
-    // Only the save worker accesses the last successfully committed snapshot.
-    QMap<QString, SessionData> m_persistedSessions;
-    // 会话 id → 磁盘文件名。initSessions 用上一次索引里的值回填，之后只有保存线程改写。
-    QMap<QString, QString> m_sessionFiles;
-    // 启动时明确没能载入内存的会话文件（坏 JSON、空内容、重复 id）。内容只在磁盘上，
-    // GC 必须永远跳过；initSessions 之后只读，所以保存线程读取无需加锁。
-    QSet<QString> m_retainedSessionFiles;
-    // 旧版单体 sessions.json 旁边还有非空的 sessions.json.d：那些文件可能来自一次未提交索引的
-    // 保存，比旧快照更新，本次进程不做 GC。
-    bool                       m_sessionGcBlocked    = false;
-    bool                       m_sessionsDirty      = false;
-    bool                       m_sessionSaveRunning = false;
-    bool                       m_sessionStoreReadFailed = false;
+    SessionManager m_sessionManager;
+    QString        m_sessionsPath;
+    QTimer*        m_saveTimer = nullptr;
+    QThreadPool    m_sessionSavePool;
 
     void    initSessions();
-    // 反序列化并归一化一条会话，返回是否改写过内容（需要重新落盘）。
-    bool    loadSession(const json& sessionObj, const QString& fileName);
     void    saveSessions();
     void    flushSessions();
-    bool    writeSessions(const QMap<QString, SessionData>& sessions, const QString& activeId, const QString& path);
     QString sessionsFilePath();
     void    ensureCurrentSession();
-    QMap<QString, QVector<MessageData>> m_observedMessages;
-    void                                completedRound();
-    void                                requestAutoTitle(const QString& sessionId, int requestSeq);
-    void                                cancelTitleRequest();
-    json                                autoTitleConfig() const;
-    void                                setAutoTitleConfig(const char* key, const json& value);
-    QNetworkReply*                      m_titleReply = nullptr;
+    void    completedRound();
+    void    requestAutoTitle(const QString& sessionId, int requestSeq);
+    void    cancelTitleRequest();
+    json    autoTitleConfig() const;
+    void    setAutoTitleConfig(const char* key, const json& value);
+    AutoTitleService m_autoTitleService;
 
-    // 将 MessageData 序列化为 OpenAI API 格式的 QJsonObject
-    QJsonObject messageToJson(const MessageData& msg) const;
     // 将当前历史（加 system prompt）组装为 API messages 数组
     QJsonArray buildApiMessages(
         const QVector<MessageData>& history,
@@ -558,67 +477,32 @@ private:
         const QVector<MessagePart>& userParts = {}
     );
 
-    void       makeApiRequest(const QJsonArray& messages);
-    enum class PdfTransport { Unsupported, Inline, DeepSeek };
-    struct ParsedPdf {
-        QString id;
-        qint64 expiresAt;
-    };
-    QHash<QByteArray, ParsedPdf> m_parsedPdfs;
-    PdfTransport pdfTransport() const;
-    struct PdfRequest;
-    void resolvePdfAttachments(const std::shared_ptr<PdfRequest>& request);
-    void uploadDeepSeekPdf(const std::shared_ptr<PdfRequest>& request, const QString& path,
-                           const QByteArray& bytes, const QByteArray& cacheKey);
-    void postApiRequest(const QJsonArray& messages, int seq, bool hasPdf);
-    struct ContextRequest;
-    void requestContextSummary(const std::shared_ptr<ContextRequest>& request);
-    void handleContextSummaryFailure(const ContextRequest& request);
+    void                  makeApiRequest(const QJsonArray& messages);
+    PdfTransport          pdfTransport() const;
+    PdfAttachmentResolver m_pdfResolver;
+    ContextCompactor      m_contextCompactor;
+    void                  postApiRequest(const QJsonArray& messages, int seq, bool hasPdf);
     void sendApiRequest(const QJsonObject& body, int seq, bool restrictRedirect, bool nativeTitle);
     // 前缀指纹诊断（只写日志）：逐条比较与上一次请求的短哈希，指出缓存前缀能复用多少。
     void logCachePrefix(const QJsonObject& requestBody);
     void       handleNetworkReply(QNetworkReply* reply, bool isStream);
-    void       finishStream(bool success);
-    void       emitContentChunk(const QString& content);
-    void       appendAnswerChunk(const QString& text);
-    void       appendReasoningChunk(const QString& text);
-    void       flushEmbeddedContent();
-    void       reclassifyFinalAnswer();
     QJsonArray buildApiMessagesFromHistory();
     // 流式网关可能在每个 chunk 里都带 usage（且中途的值是临时的）：先暂存最新快照，
     // 等本轮请求成功完成后再一次性提交，避免界面在生成中跳动或只累计第一份临时值。
     void       stageApiUsage(const QJsonObject& usage);
     void       commitApiUsage();
     bool       usesResponsesApi() const;
-    QJsonArray messagesToResponsesInput(const QJsonArray& messages) const;
     void       abortActiveReplies();
     // 除余额查询/标题请求外的前台回复（用于会话切换与工具状态展示）。
     bool hasForegroundReplies() const;
+    bool hasActiveWork() const;
     // 取消在途余额查询并清空展示；账号（endpoint/key）变化时调用。
     void invalidateBalance();
     // 重读 ai 配置（供 reloadConfig/resetService 复用；不新增 connect，不构造第二个 ChatBot）
     void applyAiConfigReload();
+    void wireToolCallbacks();
 
-    QString m_currentStreamBuffer;
-    QString m_currentReasoningBuffer;
-    QString m_embeddedContentBuffer;
-    bool    m_embeddedReasoningActive = false;
-    QString m_responseBuffer;
-    // 流式 tool_calls 累积缓冲（按 index 存储各工具调用的片段）
-    QMap<int, json>    m_toolCallsBuffer;
-    QMap<QString, int> m_responseToolItemIndexes;
-    bool               m_serverToolCallActive = false;
-    QString            m_serverToolCallName;
-    quint64            m_cacheSampleCount  = 0;
-    quint64            m_totalInputTokens  = 0;
-    quint64            m_totalCachedTokens = 0;
-    quint64            m_lastInputTokens   = 0;
-    quint64            m_lastCachedTokens  = 0;
-
-    // 发送前本地清洗/校验的统计与"历史结构摘要"。只用于 400 时打日志定位问题：
-    // 只有条数、工具调用数、协议、模型 id 与 payload 字节数，绝不含密钥或消息正文。
-    int     m_lastSanitizeRepairs = 0;
-    QString m_lastRequestFacts;
+    StreamSession m_streamSession;
 
     // 缓存前缀诊断：逐条比较与上一次请求的短哈希，只用于日志（不改动请求内容）。
     // 缓存只在"与上次请求字节一致的前缀"上命中，命中率异常时要靠它指出从第几条开始失效。
@@ -631,79 +515,31 @@ private:
     bool m_toolsEnabled = true;
     bool m_compactMode  = false;
 
-    // 用量统计按“当前会话”语义：每个会话各记各的，usageStats 只暴露当前会话。
-    // last* 是最近一次已完成请求的值（生成过程中保持上一轮，拿到 usage 才更新，界面不会
-    // 在生成中跳成 0）；session* 是该会话累计。耗时用单调时钟，tokPerSec 不受系统时间影响。
-    struct SessionUsage {
-        quint64 lastInputTokens     = 0;
-        quint64 lastOutputTokens    = 0;
-        quint64 lastCachedTokens    = 0;
-        quint64 lastCacheHitTokens  = 0;
-        quint64 lastCacheMissTokens = 0;
-        quint64 lastContextTokens   = 0;
-        quint64 sessionInputTokens  = 0;
-        quint64 sessionOutputTokens = 0;
-        quint64 sessionCachedTokens = 0;
-        double  tokPerSec           = 0.0;
-        qint64  lastDurationMs      = 0;
-    };
-    QHash<QString, SessionUsage> m_sessionUsage;
-    // 有的网关每个 chunk 都带 usage：只暂存最新快照，成功完成时提交一次。
-    QJsonObject   m_pendingUsage;
-    bool          m_usageCommitted = false;
-    QElapsedTimer m_requestTimer;
-    qint64        m_firstTokenMs = -1; // 首个内容/思维链 chunk 的到达时间，-1 表示还没到
+    // 用量统计与 API 缓存命中率（按会话隔离，单调时钟计时）
+    UsageTracker m_usageTracker;
 
     // 余额查询（异步、静默失败）。文本只在 UI 展示，不写日志。
-    QString        m_balanceText    = QStringLiteral("未获取到");
-    bool           m_balanceLoading = false;
-    QNetworkReply* m_balanceReply   = nullptr;
-    // 在途请求对应的 endpoint + key；账号切换后旧结果不再发布。
-    QString        m_balanceReplyKey;
+    BalanceClient m_balanceClient;
 
     // 多模型管理
-    json m_modelsData;
-
-    // 归一化后每个模型的提示（extraParams 非法/超长等），不写入配置文件，只在编辑页提示用
-    QHash<QString, QString> m_modelWarnings;
-    QString                 m_lastModelError;
-
-    static constexpr int kModelExtraParamsMaxBytes = 4096;      // extraParams 序列化后上限
-    static constexpr int kModelJsonMaxBytes        = 32 * 1024; // addModel 入参 JSON 上限
+    ModelCatalog m_modelCatalog;
 
     void initModels();
     void saveModels();
-    void normalizeModelsData();
-    json normalizeModel(const json& raw, const std::string& fallbackId, std::string& warning) const;
-    // extraParams 统一入口：只接受 JSON object；兼容旧版本存成字符串（含二次 stringify 的嵌套字符串）
-    static bool parseExtraParams(const json& raw, json& out, std::string& error);
-    void        applyModelConfig(const json& modelObj);
+    void applyModelConfig(const json& modelObj);
 
     // 多提示词管理
-    json m_promptsData;
+    PromptCatalog m_promptCatalog;
 
     void initPrompts();
     void savePrompts();
 
     // 网络搜索
-    bool    m_nativeSearchEnabled = true;
-
-    QString m_searchProvider    = "off"; // off | tavily | deepseek
-    bool    m_searchEnabled     = false;
-    int     m_searchCount       = 5;
-    bool    m_searchNeedContent = false;
-    int     m_searchMaxChars    = 6000;
-    QString m_searchTavilyKey;
-    QString m_searchTavilyDepth = "advanced";
-    QString m_searchDeepseekKey;
-    QString m_searchDeepseekBaseUrl = "https://api.deepseek.com";
+    WebSearchService m_webSearch;
 
     // 工具（Shell）总开关 / 简洁模式：读 ai.tools_enabled、ai.compact_mode；写回配置时只覆盖这两个 key。
     void initAssistantPreferences();
     void persistAssistantPreferences();
-    // 余额查询：endpoint 推断、响应格式化（不含日志输出）。
-    QString balanceEndpoint() const;
-    QString formatBalance(const QByteArray& body) const;
     // 记录首个内容/思维链 chunk 的到达时刻，供 tokPerSec 用（只算生成阶段）。
     void noteFirstToken();
 
@@ -711,7 +547,6 @@ private:
     void    saveSearchConfig();
     bool    searchConfigured() const;
     bool    searchToolAvailable() const;
-    QString effectiveSearchKey() const;
 
     // 适配开关与 endpoint 域名的双重判定：请求侧所有 DeepSeek 扩展字段都过这一关，
     // 保证中转/第三方端点永远不会收到 DeepSeek 专有字段（否则 400）。
@@ -723,102 +558,26 @@ private:
     void applyNativeSessionTitle(const QString& title);
     // 落库/渲染前的正文清洗：仅在 DeepSeek 联网适配生效时剥掉内联引用角标
     QString sanitizeAnswerText(const QString& text) const;
-    QString formatSearchResults(const QString& query, const QJsonArray& results, bool includeContent) const;
-    void    injectToolDefinitions(QJsonObject& requestBody);
-    QVector<MessagePart> persistGeneratedImages(const QJsonArray& output);
-    // 视觉代理路径专用：原图落盘成会话附件（仅本地查看，不发给主模型）
-    QVector<MessagePart> persistUserImages(const QVector<MessagePart>& parts, const QString& sessionId);
-    QVariantList         attachmentVariants(const QVector<MessagePart>& parts) const;
-
-    // #21-3 多附件：解析 mediaParts JSON（image_url/file/input_audio），校验类型/大小并按内容去重。
-    // 返回空 + error 非空 = 拒绝（调用方 emit errorOccurred 后 return）。
-    // hasReplacementAttachments = JSON 里带 file/input_audio 条目（编辑时走“附件全量替换”）。
-    QVector<MessagePart>
-    parseAttachmentParts(const QString& mediaParts, QString* error, bool* hasReplacementAttachments) const;
-    // 收集一个会话所有消息 parts 里引用的附件绝对路径（用于删除消息后的孤儿清理）。
-    QSet<QString> referencedAttachmentPaths(const SessionData& session) const;
     // editMessageWithMedia / editMessageWithParts 共用：落盘图片、重建 parts、写历史并重新请求。
     void
     applyEditedMessage(int index, const QString& newContent, const QVector<MessagePart>& editedParts, bool fullReplace);
     // 删除该会话 attachments 目录里不再被引用的附件文件。
     void pruneSessionAttachments(const QString& sessionId);
     // 后台预热历史图片 data URL 缓存（避免构造请求时在 UI 线程读盘 + base64）。
-    void                 warmAttachmentCache(const SessionData& session);
-    void                 dispatchToolCalls(const QString& toolCallsJson);
-    void                 executeWebSearch(const QString& toolCallId, const QString& query);
-    void                 executeTavilySearch(const QString& toolCallId, const QString& query);
-    void                 executeDeepSeekSearch(const QString& toolCallId, const QString& query);
-    void                 requestDeepSeekSearch(const QString& toolCallId, const QString& query, int attempt);
+    void warmAttachmentCache(const SessionData& session);
+    void dispatchToolCalls(const QString& toolCallsJson);
+    void executeWebSearch(const QString& toolCallId, const QString& query);
 
     // Shell tool
-    mod::shell::ToolMode m_shellMode              = mod::shell::ToolMode::Off;
-    bool                 m_shellToolEnabled       = false; // 派生：mode != off（兼容旧 QML 属性）
-    int                  m_shellToolTimeoutMs     = 10000;
-    int                  m_shellToolMaxOutput     = 4096;
-    int                  m_shellToolMaxConcurrent = 2;
-    int                  m_shellToolQueueLimit    = 8;
-    QStringList          m_shellToolBlocklist;
-
-    // confirm 模式：等待用户确认（不占用并发槽位）
-    struct PendingShellExec {
-        QString toolCallId;
-        QString command;
-    };
-    QVector<PendingShellExec> m_pendingShellExecs;
-
-    // 已批准（confirm）或策略放行（automatic）：等待并发槽位/正在执行的请求
-    struct QueuedShellExec {
-        QString toolCallId;
-        QString command;
-        QString sessionId;
-        QString batchId;
-        int     requestSeq = 0;
-        bool    automatic  = false;
-    };
-    QVector<QueuedShellExec> m_queuedShellExecs;
-
-    // 异步 Shell 执行追踪（避免主线程阻塞）
-    struct ActiveShellExec {
-        QString   toolCallId;
-        QString   command;
-        QString   sessionId;
-        QString   batchId;
-        int       requestSeq = 0;
-        bool      automatic  = false;
-        int       timeoutMs  = 0;
-        QProcess* process    = nullptr;
-        QTimer*   timer      = nullptr;
-        // 边读边截断，避免子进程输出无上限占用内存
-        QString stdoutBuf;
-        QString stderrBuf;
-        int     stdoutBytes     = 0;
-        int     stderrBytes     = 0;
-        bool    stdoutTruncated = false;
-        bool    stderrTruncated = false;
-    };
-    QMap<QString, ActiveShellExec*> m_activeShellExecs;
+    ShellToolExecutor m_shellExecutor;
 
     void                     initShellTool();
     void                     persistShellToolConfig();
     mod::shell::PolicyConfig shellPolicyConfig() const;
-    void                     enqueueShellExec(const QueuedShellExec& request);
-    void                     startShellProcess(const QueuedShellExec& request);
-    void                     drainShellQueue();
     bool                     isShellRequestCurrent(const QueuedShellExec& request) const;
-    void                     finalizeShellExec(
-        const QString& toolCallId,
-        const QString& resultText,
-        bool           success,
-        const QString& summary,
-        int            exitCode
-    );
-    QString shellResultText(const ActiveShellExec& exec) const;
-    void    cleanupShellExec(const QString& toolCallId);
-    void    abortPendingShellExecs(const QString& reason);
+    void                     abortPendingShellExecs(const QString& reason);
     // 模式切到 off 时，取消所有待确认/排队/执行中的命令，并给模型明确结果
     void abortAllShellExecs(const QString& reason);
-    // 模式切走 automatic 时，取消排队/正在执行的 automatic 命令并给模型明确结果
-    void abortAutomaticShellExecs(const QString& reason);
 
     // 数学公式渲染
     MathServerRuntime* m_mathRuntime = nullptr;
@@ -826,18 +585,10 @@ private:
 
     void initMathRender();
 
-    // 批量 tool result 收集（多个 tool_calls 时，等全部完成后统一提交）
-    struct ToolCallEntry {
-        QString id;
-        QString name;
-        bool    resolved = false;
-        QString result;
-    };
-    QVector<ToolCallEntry> m_toolCallBatch;
-
     void submitToolResultBatched(const QString& toolCallId, const QString& toolName, const QString& result);
-    void tryFlushToolBatch();
     void resolvePendingToolCalls(const QString& reason);
+
+    VisionProxyClient m_visionProxy;
 
     void callVisionProxy(
         const QString&              message,

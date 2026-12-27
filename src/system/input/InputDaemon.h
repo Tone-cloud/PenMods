@@ -10,6 +10,8 @@
 #include <cstdint>
 #include <memory>
 
+class QTimer;
+
 namespace mod {
 
 class InputDaemon : public QObject, public Singleton<InputDaemon>, private Logger {
@@ -54,7 +56,6 @@ public:
     bool isUpdating() const;
 
     // Cached process discovery from the worker; never invokes a shell on the GUI.
-    bool        isDaemonRunning();
     std::string daemonPids();
 
 private:
@@ -63,6 +64,7 @@ private:
 
     class Backend;
     std::unique_ptr<Backend> mBackend;
+    QTimer*                   mWatchdog = nullptr;
     void _scheduleUpdate(const char* reason);
     bool mUpdateQueued = false;
     bool mConfigure = false;

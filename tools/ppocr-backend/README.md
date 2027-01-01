@@ -99,7 +99,12 @@ scripts/make-bundle.sh    # -> dist/penmods-ppocr.sh
 | `/userdisk/ppocr_backend/libyocr.so` | 旧手动安装暂存文件；托管安装时由启动器映射到活动 generation |
 | `/userdisk/ppocr_models/PP_OCRv5_mobile_rec.ncnn.{param,bin}` | 固定运行时模型路径；托管安装时由启动器映射到活动 generation |
 | `/userdisk/ppocr_target_h` | 目标高度，16..64（默认 32） |
-| `/userdisk/ppocr_shim.log` | 每次识别的日志：输入/输出尺寸、耗时、文本 |
+| `/userdisk/ppocr_threads` | ncnn 线程数 1..4（默认 4；实测 4 最快：长行 1.38 s，3 线程 1.57 s，2 线程 2.18 s） |
+| `/userdisk/ppocr_postproc` | `1` 开启英数边界后处理（默认关）：`about6`→`about 6`、`6kilometres`→`6 kilometres`、`to1`→`to 1`、`For30years`→`For 30 years`；跳过 MP3/3D/2nd/x2/a1/CO2/sin2 等。规则与 `regression/test_postprocess.py` 同步 |
+| `/userdisk/ppocr_fallback` | `1` 开启置信度/边界回退（默认关）。仅当结果 `conf < ppocr_conf_threshold` 或出现可修复的英数粘连时，用 `ppocr_fallback_h` 再识别一次；取「置信度 − 粘连惩罚」更高者；中间裁切帧不触发 |
+| `/userdisk/ppocr_fallback_h` | 回退高度，16..64（默认 48，必须大于 target_h） |
+| `/userdisk/ppocr_conf_threshold` | 回退置信度阈值 0..1（默认 0.80；合成样张上 0.95 能命中 h=32 的英文错字，正确长行 0.952 不触发） |
+| `/userdisk/ppocr_shim.log` | 每次识别的日志：输入/输出尺寸、耗时、`conf=平均字符置信度`、文本；回退/后处理另有 `recognize[fallback]` / `postfix` 行 |
 
 回退就是删掉 `/userdisk/Qtlib/libyocr.so` 再重启 app。
 
@@ -137,6 +142,12 @@ grep -E 'adaptive' /userdisk/ppocr_shim.log        # 查看命中与耗时
 它不能在线区分「异常短的最终行」与中间裁切图，所以必须用 `regression/` 的样张做回归：开关开/关
 各扫一遍，最终文本要与 `samples.json` 逐行一致。多行场景更省事的降级方案是关闭「精度优先」
 （`target_h=32`，延迟约减半、密集中文可能丢笔画）或直接用厂商引擎。
+
+## 评测与诊断工具
+
+- `regression/analyze_shim_log.py <ppocr_shim.log> [--json out.json]`：统计各宽度档耗时、p50/p95、被更宽裁切取代的中间帧占比、字母数字粘连条数。2027-01-01 基线（旧日志 3959 次识别 / 1943 s）：p50 286 ms、p95 1618 ms；≥1000 px 平均 2075 ms、p95 3968 ms；被取代的中间帧占 38.8% 时间；带字母数字粘连的文本占非空 3.7%。
+- `regression/test_postprocess.py [ppocr_shim.log]`：后处理规则单测（22 例）并预览日志中会被修改的行。
+- `src/selftest.cpp`（CI 产出 `ppocr_selftest`）：在笔上用 PPM/PGM 行裁切图直接调用 `yocr_recognize`，不依赖摄像头扫描；用法见文件头注释。2027-01-01 用的 8 张合成样张保存在交接包 `设备档案\ocr-20270101\crops`（不在仓库内）。
 
 ## 评测工具
 

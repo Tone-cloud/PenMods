@@ -43,14 +43,25 @@ jobs:
       - name: 拉取 ncnn 与模型
         run: sh tools/ppocr-backend/scripts/fetch-deps.sh
 
-      - name: 构建 libyocr.so
+      - name: 构建 libyocr.so 与设备自测程序
         run: |
           sh tools/ppocr-backend/scripts/build.sh
           ls -l tools/ppocr-backend/build/libyocr.so
+          aarch64-linux-gnu-g++ -O2 -std=c++11 tools/ppocr-backend/src/selftest.cpp \
+            -o tools/ppocr-backend/build/ppocr_selftest \
+            -Ltools/ppocr-backend/build -lyocr -Wl,-rpath,'$ORIGIN' -lpthread -ldl
+          ls -l tools/ppocr-backend/build/ppocr_selftest
 
       - name: 上传 libyocr.so
         uses: actions/upload-artifact@v4
         with:
           name: libyocr-${{ github.sha }}
           path: tools/ppocr-backend/build/libyocr.so
+          retention-days: 14
+
+      - name: 上传 ppocr_selftest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppocr-selftest-${{ github.sha }}
+          path: tools/ppocr-backend/build/ppocr_selftest
           retention-days: 14

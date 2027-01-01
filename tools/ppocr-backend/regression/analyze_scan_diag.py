@@ -48,7 +48,7 @@ SCAN_EVENT_RE = re.compile(
 DESC_RE = re.compile(r"len=(\d+) utf8=(\d+) lines=(\d+) newlines=(\d+) blanks=(\d+) preview=\"(.*)\"")
 SHIM_RE = re.compile(
     r"^\[(?P<ts>\d\d:\d\d:\d\d\.\d\d\d)\] recognize(?:\[adaptive\])?: (?P<w>\d+)x(?P<h>\d+) cn=(?P<cn>\d+) "
-    r"-> (?P<tw>\d+)x(?P<th>\d+), (?P<ms>[\d.]+) ms, text=\"(?P<text>.*)\"$"
+    r"-> (?P<tw>\d+)x(?P<th>\d+), (?P<ms>[\d.]+) ms, (?:conf=[\d.]+, )?text=\"(?P<text>.*)\"$"
 )
 SHIM_INTERRUPT_RE = re.compile(r"^\[(?P<ts>\d\d:\d\d:\d\d\.\d\d\d)\] yocr_set_running_interrupt\((?P<v>[01])\)$")
 VENDOR_RESULT_RE = re.compile(r"=>OCR Result: (?P<text>.*)$")

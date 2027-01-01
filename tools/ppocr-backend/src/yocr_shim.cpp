@@ -50,6 +50,7 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <cmath>
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -206,20 +207,102 @@ bool vendor_ready() {
 
 bool init_locked() {
     if (g_ready) return true;
-    g_rec.opt.num_threads = 4;
+    // Thread count is tunable without a rebuild: 1..4 via /userdisk/ppocr_threads.
+    // 4 is the historical default; 2-3 leaves cores for UI/camera on 4xA35.
+    int threads = read_int_file("/userdisk/ppocr_threads", 4, 1, 4);
+    g_rec.opt.num_threads = threads;
     g_rec.opt.use_fp16_packed = false;
     g_rec.opt.use_fp16_storage = false;
     g_rec.opt.use_fp16_arithmetic = false;
     if (g_rec.load_param(kParam) != 0) { logf("init: load_param(%s) FAILED", kParam); return false; }
     if (g_rec.load_model(kBin) != 0)   { logf("init: load_model(%s) FAILED", kBin); return false; }
     g_ready = true;
-    logf("init: PP-OCRv5 mobile rec ready (dict=%d, threads=4)", character_dict_size);
+    logf("init: PP-OCRv5 mobile rec ready (dict=%d, threads=%d)", character_dict_size, threads);
     return true;
 }
 
-std::string decode(const ncnn::Mat& out) {
+// ── 后处理：修复英文/数字边界的缺失空格 ─────────────────────────────────────
+// h=32 时 CTC 常把窄空格吞掉，日志中常见 about6 metres / 6kilometres / For30years。
+// 只插入「前一个字符是字母、后一个是数字」或「数字后跟小写字母」的可疑边界，并排除
+// MP3 / 3D / 2nd / x2 / a1 这类正常写法（规则与 regression/test_postprocess.py 同步）。
+static bool is_lower_ascii(char c) { return c >= 'a' && c <= 'z'; }
+static bool is_upper_ascii(char c) { return c >= 'A' && c <= 'Z'; }
+static bool is_alpha_ascii(char c) { return is_lower_ascii(c) || is_upper_ascii(c); }
+static bool is_digit_ascii(char c) { return c >= '0' && c <= '9'; }
+
+// 两个字母以内的常见英文功能词：允许 "to1" 这类边界插空格，又不会把 "mp3" 拆开。
+static bool is_short_function_word(const std::string& t) {
+    static const char* kWords[] = {"to","in","of","at","by","on","or","as","is","it","be","we","he","no","so","my","up","do","go","an","if","me","us"};
+    for (size_t i = 0; i < sizeof(kWords) / sizeof(kWords[0]); i++)
+        if (t == kWords[i]) return true;
+    return false;
+}
+
+// 数学记号（sin/cos/log…）紧贴数字时不插空格；以这些前缀开头的小写串同理。
+static bool is_math_token(const std::string& t) {
+    static const char* kMath[] = {"sin","cos","tan","cot","sec","csc","log","ln","lim","max","min","exp","sinh","cosh","tanh"};
+    for (size_t i = 0; i < sizeof(kMath) / sizeof(kMath[0]); i++) {
+        const size_t n = strlen(kMath[i]);
+        if (t.compare(0, n, kMath[i]) == 0) return true;
+    }
+    return false;
+}
+
+// 是否应在 s[i-1] 与 s[i] 之间插入空格；返回 false 表示保持原样。
+static bool need_space_at(const std::string& s, size_t i) {
+    if (i == 0 || i >= s.size()) return false;
+    const char a = s[i - 1], b = s[i];
+    // 字母 -> 数字
+    if (is_lower_ascii(a) && is_digit_ascii(b)) {
+        size_t start = i;
+        while (start > 0 && is_alpha_ascii(s[start - 1])) start--;
+        const std::string tok = s.substr(start, i - start);
+        if (tok.size() < 2) return false;                 // x2, a1, B2
+        int lower = 0, upper = 0;
+        for (size_t k = 0; k < tok.size(); k++) {
+            if (is_lower_ascii(tok[k])) lower++;
+            else if (is_upper_ascii(tok[k])) upper++;
+        }
+        if (upper == (int)tok.size()) return false;       // COVID19, ARM64
+        if (lower < 2) return false;                      // MP3, USB3 (前一段无小写)
+        if (tok.size() <= 2) return is_short_function_word(tok);  // to1, in1 vs mp3
+        if (is_math_token(tok)) return false;             // sin2, log10
+        return true;                                      // about6, year30, For30, iPhone15
+    }
+    // 数字 -> 小写字母
+    if (is_digit_ascii(a) && is_lower_ascii(b)) {
+        size_t end = i;
+        while (end < s.size() && is_lower_ascii(s[end])) end++;
+        const std::string tok = s.substr(i, end - i);
+        // 4 个字母以下多为变量/单位/函数名（2sin、2yot、9mm、6km），不插空格。
+        if (tok.size() < 4) return false;
+        if (is_math_token(tok)) return false;             // 2sinx, 3logx
+        if (tok == "st" || tok == "nd" || tok == "rd" || tok == "th") return false;
+        return true;                                      // 6kilometres, 30years, paragraph3
+    }
+    return false;
+}
+
+std::string postprocess_spacing(const std::string& in) {
+    std::string out;
+    out.reserve(in.size() + 4);
+    for (size_t i = 0; i < in.size(); i++) {
+        if (i > 0 && need_space_at(in, i) && out.back() != ' ') out += ' ';
+        out += in[i];
+    }
+    return out;
+}
+
+struct Decoded {
     std::string text;
+    float conf = 0.0f;
+};
+
+Decoded decode(const ncnn::Mat& out) {
+    Decoded r;
     int last = 0;
+    double sum = 0.0;
+    int cnt = 0;
     for (int i = 0; i < out.h; i++) {
         const float* p = out.row(i);
         int idx = 0; float best = -1e9f;
@@ -227,17 +310,64 @@ std::string decode(const ncnn::Mat& out) {
         if (idx == last) continue;
         last = idx;
         if (idx <= 0) continue;
+        sum += (double)best;
+        cnt++;
         const int di = idx - 1;
         if (di < character_dict_size) {
-            text += character_dict[di];
-        } else if (!text.empty() && text.back() != ' ') {
+            r.text += character_dict[di];
+        } else if (!r.text.empty() && r.text.back() != ' ') {
             // PP-OCR appends the space character as one extra class beyond the dict
             // (18385 outputs = blank + 18383 chars + space). Dropping it concatenates
             // English words, so map it to an ASCII space.
-            text += ' ';
+            r.text += ' ';
         }
     }
-    return text;
+    if (cnt > 0) r.conf = (float)(sum / cnt);
+    return r;
+}
+
+struct InferResult {
+    std::string text;
+    float conf = 0.0f;
+    int tw = 0;
+    int th = 0;
+    double ms = 0.0;
+};
+
+// Runs the recognizer on the already-packed RGB buffer at a given target height.
+InferResult infer_at(const unsigned char* src, int w, int h, int target_h) {
+    InferResult r;
+    int target_w = (int)((float)w * target_h / h + 0.5f);
+    if (target_w < 8) target_w = 8;
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    ncnn::Mat in = ncnn::Mat::from_pixels_resize(src, ncnn::Mat::PIXEL_RGB2BGR, w, h, target_w, target_h);
+    const float mean[3] = {127.5f, 127.5f, 127.5f};
+    const float norm[3] = {1.f / 127.5f, 1.f / 127.5f, 1.f / 127.5f};
+    in.substract_mean_normalize(mean, norm);
+    ncnn::Extractor ex = g_rec.create_extractor();
+    ex.input("in0", in);
+    ncnn::Mat out;
+    ex.extract("out0", out);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    Decoded d = decode(out);
+    r.text = d.text;
+    r.conf = d.conf;
+    r.tw = target_w;
+    r.th = target_h;
+    r.ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    return r;
+}
+
+static float read_float_file(const char* path, float fallback, float lo, float hi) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return fallback;
+    char b[24] = {0};
+    ssize_t r = read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (r <= 0) return fallback;
+    float v = (float)atof(b);
+    return (v >= lo && v <= hi) ? v : fallback;
 }
 
 } // namespace
@@ -323,9 +453,6 @@ std::string yocr_recognize(const cv::Mat& m) {
         return text;
     }
 
-    int target_w = (int)((float)w * target_h / h + 0.5f);
-    if (target_w < 8) target_w = 8;
-
     // Always gather into a contiguous buffer using the row stride: the Mat may be a
     // non-continuous ROI (flags without CV_CONTINUOUS_FLAG) and rows would otherwise be
     // read with the wrong stride, overrunning the buffer and taking the app down.
@@ -342,24 +469,50 @@ std::string yocr_recognize(const cv::Mat& m) {
     }
     const unsigned char* src = packed.data();
 
-    struct timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    ncnn::Mat in = ncnn::Mat::from_pixels_resize(src, ncnn::Mat::PIXEL_RGB2BGR, w, h, target_w, target_h);
-    const float mean[3] = {127.5f, 127.5f, 127.5f};
-    const float norm[3] = {1.f / 127.5f, 1.f / 127.5f, 1.f / 127.5f};
-    in.substract_mean_normalize(mean, norm);
+    InferResult best = infer_at(src, w, h, target_h);
+    double total_ms = best.ms;
 
-    ncnn::Extractor ex = g_rec.create_extractor();
-    ex.input("in0", in);
-    ncnn::Mat out;
-    ex.extract("out0", out);
-    std::string text = decode(out);
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-    double ms = (t1.tv_sec - t0.tv_sec) * 1000.0 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
+    // 置信度回退（默认关闭，/userdisk/ppocr_fallback=1 开启）：
+    // h=32 时遇到低置信度或「字母数字粘连」这类可疑结果，用更高的 fallback_h 重识一次，
+    // 取质量更高的一份。中间裁切帧（adaptive/hybrid）不触发，避免拖慢多行扫描。
+    const int fallback_on = read_int_file("/userdisk/ppocr_fallback", 0, 0, 1);
+    const int fallback_h = read_int_file("/userdisk/ppocr_fallback_h", 48, 16, 64);
+    const float conf_threshold = read_float_file("/userdisk/ppocr_conf_threshold", 0.80f, 0.0f, 1.0f);
+    const bool fallback_allowed = fallback_on == 1 && !adaptive_shrink && target_h < fallback_h;
+    if (fallback_allowed && !best.text.empty()) {
+        const bool boundary = postprocess_spacing(best.text) != best.text;
+        const bool suspicious = boundary || best.conf < conf_threshold;
+        if (suspicious) {
+            InferResult alt = infer_at(src, w, h, fallback_h);
+            total_ms += alt.ms;
+            const bool alt_boundary = postprocess_spacing(alt.text) != alt.text;
+            // 质量：粘连扣 0.15 的惩罚，其余比平均置信度；平手时选数值更高者。
+            const float score_best = best.conf - (boundary ? 0.15f : 0.0f);
+            const float score_alt  = alt.conf - (alt_boundary ? 0.15f : 0.0f);
+            const bool use_alt = !alt.text.empty() && score_alt >= score_best;
+            logf("recognize[fallback]: %dx%d cn=%d, trigger=%s, orig=(h=%d %dx%d %.1f ms conf=%.3f boundary=%d), alt=(h=%d %dx%d %.1f ms conf=%.3f boundary=%d), use_alt=%d, orig_text=\"%s\", alt_text=\"%s\"",
+                 w, h, cn, boundary ? "boundary" : "conf",
+                 target_h, best.tw, best.th, best.ms, best.conf, boundary ? 1 : 0,
+                 fallback_h, alt.tw, alt.th, alt.ms, alt.conf, alt_boundary ? 1 : 0,
+                 use_alt ? 1 : 0, best.text.c_str(), alt.text.c_str());
+            if (use_alt) best = alt;
+        }
+    }
+
+    std::string text = best.text;
+    const int postproc_on = read_int_file("/userdisk/ppocr_postproc", 0, 0, 1);
+    if (postproc_on == 1 && !text.empty()) {
+        const std::string fixed = postprocess_spacing(text);
+        if (fixed != text) {
+            logf("postfix: \"%s\" -> \"%s\"", text.c_str(), fixed.c_str());
+            text = fixed;
+        }
+    }
+
     if (adaptive_shrink) {
-        logf("recognize[adaptive]: %dx%d cn=%d -> %dx%d, %.1f ms, text=\"%s\"", w, h, cn, target_w, target_h, ms, text.c_str());
+        logf("recognize[adaptive]: %dx%d cn=%d -> %dx%d, %.1f ms, conf=%.3f, text=\"%s\"", w, h, cn, best.tw, best.th, total_ms, best.conf, text.c_str());
     } else {
-        logf("recognize: %dx%d cn=%d -> %dx%d, %.1f ms, text=\"%s\"", w, h, cn, target_w, target_h, ms, text.c_str());
+        logf("recognize: %dx%d cn=%d -> %dx%d, %.1f ms, conf=%.3f, text=\"%s\"", w, h, cn, best.tw, best.th, total_ms, best.conf, text.c_str());
     }
     g_prev.valid = true;
     g_prev.w = w;
